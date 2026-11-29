@@ -8,7 +8,7 @@ export class AppLayout extends HTMLElement {
   }
 
   static get observedAttributes() {
-    return ["title", "utility-open"];
+    return ["title", "utility-open", "no-utility"];
   }
 
   attributeChangedCallback(name, oldVal, newVal) {
@@ -254,11 +254,15 @@ export class AppLayout extends HTMLElement {
             <span>Apps</span>
           </a>
           <h1>${title}</h1>
-          <button class="utility-toggle ${this.utilityOpen ? "active" : ""}" @click="${() => this.toggleUtility()}" title="Toggle Utility Pane">
-            <svg class="logo-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
-            </svg>
-          </button>
+          ${this.hasAttribute("no-utility")
+            ? ""
+            : html`
+              <button class="utility-toggle ${this.utilityOpen ? "active" : ""}" @click="${() => this.toggleUtility()}" title="Toggle Utility Pane">
+                <svg class="logo-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+                </svg>
+              </button>
+            `}
         </div>
       </header>
       <div class="layout-body">

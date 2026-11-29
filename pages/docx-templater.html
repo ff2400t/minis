@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Excel to Docx Templater</title>
     <link rel="stylesheet" href="/unified-theme.css">
+    <link rel="stylesheet" href="/vendor/nd-switch.css">
     <script src="https://cdn.tailwindcss.com"></script>
     <script type="module" src="/components/app-layout.js"></script>
     <script src="https://unpkg.com/pizzip@3.1.4/dist/pizzip.js"></script>
@@ -63,7 +64,7 @@
     </style>
   </head>
   <body>
-    <app-layout title="Docx Templater">
+    <app-layout title="Docx Templater" no-utility>
       <div id="app"></div>
     </app-layout>
 
@@ -165,17 +166,80 @@
         return documents.generate({ type: "blob" });
       };
 
+      const generateCombinedDocx = (templateContent, data) => {
+        const W_NS =
+          "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+        const parser = new DOMParser();
+        const serializer = new XMLSerializer();
+
+        let baseZip = null;
+        let baseDoc = null;
+        let baseBody = null;
+        let baseSectPr = null;
+
+        data.forEach((row, index) => {
+          const docZip = new PizZip(new Uint8Array(templateContent));
+          const doc = new window.docxtemplater(docZip, {
+            paragraphLoop: true,
+            linebreaks: true,
+          });
+          doc.render(row);
+
+          const renderedZip = doc.getZip();
+          const xmlText = renderedZip.file("word/document.xml").asText();
+          const xmlDoc = parser.parseFromString(xmlText, "application/xml");
+
+          if (index === 0) {
+            baseZip = renderedZip;
+            baseDoc = xmlDoc;
+            baseBody = baseDoc.getElementsByTagNameNS(W_NS, "body")[0];
+            const children = Array.from(baseBody.children);
+            baseSectPr = children.find((el) =>
+              el.localName === "sectPr" && el.namespaceURI === W_NS
+            ) || null;
+          } else {
+            const p = baseDoc.createElementNS(W_NS, "w:p");
+            const r = baseDoc.createElementNS(W_NS, "w:r");
+            const br = baseDoc.createElementNS(W_NS, "w:br");
+            br.setAttributeNS(W_NS, "w:type", "page");
+            r.appendChild(br);
+            p.appendChild(r);
+            baseBody.insertBefore(p, baseSectPr);
+
+            const nextBody = xmlDoc.getElementsByTagNameNS(W_NS, "body")[0];
+            Array.from(nextBody.children).forEach((child) => {
+              if (child.localName === "sectPr" && child.namespaceURI === W_NS) {
+                return;
+              }
+              const imported = baseDoc.importNode(child, true);
+              baseBody.insertBefore(imported, baseSectPr);
+            });
+          }
+        });
+
+        baseZip.file("word/document.xml", serializer.serializeToString(baseDoc));
+        return baseZip.generate({
+          type: "blob",
+          mimeType:
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          compression: "DEFLATE",
+        });
+      };
+
       // --- State Management ---
       const initialState = {
         parsedData: [],
         headers: [],
         selectedColumn: "",
         templateFile: null,
+        combineIntoSingle: false,
         error: "",
         hint: "",
         previewExpanded: true,
+        helpOpen: false,
         isGenerating: false,
         downloadUrl: "",
+        downloadName: "generated_documents.zip",
       };
 
       const reducer = (state, action) => {
@@ -203,8 +267,16 @@
             };
           case "COLUMN_SELECTED":
             return { ...state, selectedColumn: action.value };
+          case "TOGGLE_COMBINE":
+            return {
+              ...state,
+              combineIntoSingle: !state.combineIntoSingle,
+              downloadUrl: "",
+            };
           case "TOGGLE_PREVIEW":
             return { ...state, previewExpanded: !state.previewExpanded };
+          case "TOGGLE_HELP":
+            return { ...state, helpOpen: !state.helpOpen };
           case "SHOW_HINT":
             return { ...state, hint: action.message };
           case "CLEAR_HINT":
@@ -216,6 +288,7 @@
               ...state,
               isGenerating: false,
               downloadUrl: action.url,
+              downloadName: action.name,
             };
           case "GENERATION_ERROR":
             return {
@@ -249,13 +322,18 @@
           reader.onload = (evt) => {
             try {
               const content = evt.target.result;
-              const zipBlob = generateDocxZip(
-                content,
-                state.parsedData,
-                state.selectedColumn,
-              );
-              const url = URL.createObjectURL(zipBlob);
-              dispatch({ type: "GENERATION_SUCCESS", url });
+              const blob = state.combineIntoSingle
+                ? generateCombinedDocx(content, state.parsedData)
+                : generateDocxZip(
+                  content,
+                  state.parsedData,
+                  state.selectedColumn,
+                );
+              const url = URL.createObjectURL(blob);
+              const name = state.combineIntoSingle
+                ? "combined_documents.docx"
+                : "generated_documents.zip";
+              dispatch({ type: "GENERATION_SUCCESS", url, name });
             } catch (err) {
               console.error(err);
               dispatch({
@@ -335,13 +413,85 @@
           `
           : content;
 
+      const helpModal = (isOpen) =>
+        isOpen
+          ? html`
+            <div
+              class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+              @click="${(e) => {
+                if (e.target === e.currentTarget) {
+                  dispatch({ type: "TOGGLE_HELP" });
+                }
+              }}"
+            >
+              <div class="w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden">
+                <div class="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+                  <h2 class="text-base font-bold text-slate-900">Template Syntax Guide</h2>
+                  <button
+                    class="btn btn-flat p-1.5"
+                    @click="${() => dispatch({ type: "TOGGLE_HELP" })}"
+                    aria-label="Close help"
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div class="p-5 space-y-4 text-sm text-slate-700 max-h-[75vh] overflow-y-auto">
+                  <div>
+                    <h3 class="font-semibold text-slate-900 mb-1">1. Basic Placeholders</h3>
+                    <p class="text-slate-600 mb-1.5">
+                      Use the snake_case column name inside single curly braces:
+                    </p>
+                    <pre class="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs font-mono overflow-x-auto">Hello {full_name}, your total is {amount}.</pre>
+                  </div>
+
+                  <div>
+                    <h3 class="font-semibold text-slate-900 mb-1">2. Conditionals</h3>
+                    <p class="text-slate-600 mb-1.5">
+                      Control whether parts of the template are rendered using <code>{#your_condition}...{/your_condition}</code> (or <code>{^your_condition}...{/your_condition}</code> for "else" blocks):
+                    </p>
+                    <pre class="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs font-mono overflow-x-auto">{#hasKitty}Cat's name: {kitty}{/hasKitty}
+{#hasDog}Dog's name: {dog}{/hasDog}
+{^hasDog}No dog{/hasDog}</pre>
+                  </div>
+
+                  <div>
+                    <h3 class="font-semibold text-slate-900 mb-1">3. Loops</h3>
+                    <p class="text-slate-600 mb-1.5">
+                      Iterate over arrays using <code>{#your_loop}...{/your_loop}</code>. For primitive arrays (like strings), use <code>{.}</code>:
+                    </p>
+                    <pre class="bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-xs font-mono overflow-x-auto">{#products}
+{name}, {price} €
+{/products}
+
+{#products}{.} {/products}</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `
+          : nothing;
+
       const appTemplate = (s) => {
         const hasData = s.parsedData.length > 0;
         const hasTemplate = Boolean(s.templateFile);
         const canGenerate = hasData && hasTemplate && !s.isGenerating;
 
         return html`
+          ${helpModal(s.helpOpen)}
+
           <div class="max-w-4xl mx-auto p-6 space-y-6">
+            <div class="flex justify-end">
+              <button
+                class="btn btn-flat flex items-center gap-1.5 text-sm font-medium text-slate-600"
+                @click="${() => dispatch({ type: "TOGGLE_HELP" })}"
+                title="Template Syntax Help"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                Template Syntax
+              </button>
+            </div>
             ${s.hint
               ? adwBanner(s.hint, "info", () => dispatch({ type: "CLEAR_HINT" }))
               : nothing}
@@ -416,9 +566,24 @@
                   `,
                 )}
 
+                ${adwRow(
+                  "Combine into a single .docx",
+                  "Join all generated documents into one file separated by page breaks",
+                  html`
+                    <input
+                      type="checkbox"
+                      class="nd-switch"
+                      .checked="${s.combineIntoSingle}"
+                      @change="${() => dispatch({ type: "TOGGLE_COMBINE" })}"
+                    >
+                  `,
+                )}
+
                 ${withDisabledHint(
-                  !hasData,
-                  "Paste your Excel/Sheets data in Step 1 first so column names can be detected.",
+                  !hasData || s.combineIntoSingle,
+                  !hasData
+                    ? "Paste your Excel/Sheets data in Step 1 first so column names can be detected."
+                    : "Filename column is only used when generating separate .docx files in a ZIP.",
                   adwRow(
                     "Filename Column",
                     "Column used to name each generated .docx file",
@@ -426,7 +591,7 @@
                       <select
                         class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium"
                         .value="${s.selectedColumn}"
-                        ?disabled="${!hasData}"
+                        ?disabled="${!hasData || s.combineIntoSingle}"
                         @change="${(e) =>
                           dispatch({
                             type: "COLUMN_SELECTED",
@@ -457,6 +622,8 @@
                     ? "Waiting for source data in Step 1"
                     : !hasTemplate
                     ? "Waiting for a .docx template in Step 2"
+                    : s.combineIntoSingle
+                    ? `Ready to combine ${s.parsedData.length} documents into one .docx`
                     : `Ready to generate ${s.parsedData.length} .docx files`,
                   html`
                     <div class="flex items-center gap-3">
@@ -473,6 +640,8 @@
                           >
                             ${s.isGenerating
                               ? html`<div class="spinner border-white" style="width:1rem; height:1rem; border-width:2px;"></div> Generating...`
+                              : s.combineIntoSingle
+                              ? "Generate .docx"
                               : "Generate Zip"}
                           </button>
                         `,
@@ -482,10 +651,10 @@
                         ? html`
                           <a
                             href="${s.downloadUrl}"
-                            download="generated_documents.zip"
+                            download="${s.downloadName}"
                             class="btn btn-secondary text-primary font-bold"
                           >
-                            Download ZIP
+                            ${s.combineIntoSingle ? "Download .docx" : "Download ZIP"}
                           </a>
                         `
                         : nothing}
