@@ -4,14 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Excel to Docx Templater</title>
+    <link rel="stylesheet" href="/unified-theme.css">
+    <script src="https://cdn.tailwindcss.com"></script>
     <script type="module" src="/components/app-layout.js"></script>
     <script src="https://unpkg.com/pizzip@3.1.4/dist/pizzip.js"></script>
     <script
       src="https://unpkg.com/docxtemplater@3.37.2/build/docxtemplater.js"
     ></script>
     <style>
-      @import url("/unified-theme.css");
-      
       textarea {
         min-height: 150px;
         resize: vertical;
@@ -21,35 +21,44 @@
 
       .preview-table-container {
         overflow-x: auto;
-        border: 1px solid var(--border-color);
-        border-radius: 6px;
-        margin-top: 10px;
+        border: 1px solid var(--adw-card-border, #e2e8f0);
+        border-radius: 8px;
       }
 
       table {
         width: 100%;
         border-collapse: collapse;
         text-align: left;
-        font-size: 0.9rem;
+        font-size: 0.875rem;
       }
 
       th, td {
         padding: 8px 12px;
-        border-bottom: 1px solid var(--border-color);
+        border-bottom: 1px solid var(--adw-card-border, #e2e8f0);
         white-space: nowrap;
       }
 
       th {
-        background-color: var(--table-header-bg);
+        background-color: rgba(0, 0, 0, 0.03);
         font-weight: 600;
       }
 
       code {
         background-color: rgba(0, 0, 0, 0.05);
-        padding: 2px 4px;
+        padding: 2px 5px;
         border-radius: 4px;
         font-family: monospace;
-        color: var(--primary);
+        color: var(--adw-accent, #3584e4);
+      }
+
+      .disabled-wrapper {
+        position: relative;
+        cursor: not-allowed;
+      }
+
+      .disabled-wrapper > * {
+        pointer-events: none;
+        opacity: 0.55;
       }
     </style>
   </head>
@@ -59,7 +68,15 @@
     </app-layout>
 
     <script type="module">
-      import { html, render } from "/vendor/lit-html.js";
+      import { html, render, nothing } from "/vendor/lit-html.js";
+      import {
+        adwBadge,
+        adwBanner,
+        adwCard,
+        adwExpanderRow,
+        adwGroup,
+        adwRow,
+      } from "/components/ui.js";
       import "/components/status-message.js";
 
       // --- Helpers ---
@@ -155,6 +172,8 @@
         selectedColumn: "",
         templateFile: null,
         error: "",
+        hint: "",
+        previewExpanded: true,
         isGenerating: false,
         downloadUrl: "",
       };
@@ -170,6 +189,7 @@
               parsedData,
               headers,
               error,
+              hint: "",
               selectedColumn: headers[0]?.key || "",
               downloadUrl: "",
             };
@@ -178,12 +198,19 @@
             return {
               ...state,
               templateFile: action.file,
+              hint: "",
               downloadUrl: "",
             };
           case "COLUMN_SELECTED":
             return { ...state, selectedColumn: action.value };
+          case "TOGGLE_PREVIEW":
+            return { ...state, previewExpanded: !state.previewExpanded };
+          case "SHOW_HINT":
+            return { ...state, hint: action.message };
+          case "CLEAR_HINT":
+            return { ...state, hint: "" };
           case "START_GENERATION":
-            return { ...state, isGenerating: true, error: "" };
+            return { ...state, isGenerating: true, error: "", hint: "" };
           case "GENERATION_SUCCESS":
             return {
               ...state,
@@ -253,8 +280,7 @@
       // --- Views ---
       const dataPreview = (data, headers) =>
         html`
-          <div class="form-group">
-            <label>Data Preview (${data.length} rows)</label>
+          <div class="p-4 space-y-3">
             <div class="preview-table-container">
               <table>
                 <thead>
@@ -286,99 +312,191 @@
             </div>
             ${data.length > 5
               ? html`
-                <p class="help-text">...and ${data.length -
+                <p class="text-xs text-slate-500">...and ${data.length -
                   5} more rows.</p>
               `
-              : ""}
+              : nothing}
           </div>
         `;
 
-      const appTemplate = (s) =>
-        html`
-          <div class="space-y-6">
-            <div class="card">
-              <p class="text-gray-500">
-                Paste your Excel data (copy from Excel/Sheets), select a template,
-                and generate individual .docx files.
-              </p>
+      const withDisabledHint = (isDisabled, hintMessage, content) =>
+        isDisabled
+          ? html`
+            <div
+              class="disabled-wrapper"
+              @click="${(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                dispatch({ type: "SHOW_HINT", message: hintMessage });
+              }}"
+            >
+              ${content}
             </div>
+          `
+          : content;
 
-            <div class="card space-y-6">
-              <div class="form-group">
-                <label class="label-tiny mb-2">1. Paste Data (Header row required)</label>
-                <textarea
-                  placeholder="Paste Excel data here..."
-                  @input="${(e) =>
-                    dispatch({
-                      type: "PASTE_DATA",
-                      value: e.target.value,
-                    })}"
-                ></textarea>
-                ${s.error
-                  ? html`
-                    <status-message type="error" .message="${s.error}"></status-message>
-                  `
-                  : ""}
-              </div>
+      const appTemplate = (s) => {
+        const hasData = s.parsedData.length > 0;
+        const hasTemplate = Boolean(s.templateFile);
+        const canGenerate = hasData && hasTemplate && !s.isGenerating;
 
-              ${s.parsedData.length > 0
-                ? html`
-                  ${dataPreview(s.parsedData, s.headers)}
+        return html`
+          <div class="max-w-4xl mx-auto p-6 space-y-6">
+            ${s.hint
+              ? adwBanner(s.hint, "info", () => dispatch({ type: "CLEAR_HINT" }))
+              : nothing}
 
-                  <div class="form-group">
-                    <label class="label-tiny mb-2">2. Upload Docx Template</label>
-                    <input type="file" accept=".docx" @change="${(e) =>
-                      dispatch({
-                        type: "FILE_SELECTED",
-                        file: e.target.files[0],
-                      })}">
-                    <p class="help-text">
-                      Use <code>{snake_case_header}</code> in your Word document.
-                    </p>
+            ${s.error
+              ? adwBanner(s.error, "error", () =>
+                dispatch({ type: "GENERATION_ERROR", error: "" })
+              )
+              : nothing}
+
+            ${adwGroup(
+              "1. Source Data",
+              adwCard(html`
+                <div class="p-4 space-y-3">
+                  <div class="flex items-center justify-between">
+                    <span class="text-sm font-medium text-slate-700">
+                      Paste Excel / Google Sheets data (Header row required)
+                    </span>
+                    ${hasData
+                      ? adwBadge(`${s.parsedData.length} rows`)
+                      : adwBadge("Waiting for data")}
                   </div>
-
-                  <div class="form-group">
-                    <label class="label-tiny mb-2">3. Select Filename Column</label>
-                    <select .value="${s.selectedColumn}" @change="${(e) =>
+                  <textarea
+                    class="w-full rounded-lg border border-slate-200 p-3 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    placeholder="Paste Excel data here (tab-separated)..."
+                    @input="${(e) =>
                       dispatch({
-                        type: "COLUMN_SELECTED",
+                        type: "PASTE_DATA",
                         value: e.target.value,
-                      })}">
-                      ${s.headers.map((h) =>
+                      })}"
+                  ></textarea>
+                </div>
+
+                ${withDisabledHint(
+                  !hasData,
+                  "Paste your Excel/Sheets data (with a header row) above to preview rows and template keys.",
+                  adwExpanderRow(
+                    "Data Preview",
+                    hasData
+                      ? `${s.parsedData.length} rows, ${s.headers.length} columns detected`
+                      : "No data pasted yet",
+                    hasData && s.previewExpanded,
+                    () => dispatch({ type: "TOGGLE_PREVIEW" }),
+                    hasData ? dataPreview(s.parsedData, s.headers) : nothing,
+                  ),
+                )}
+              `),
+            )}
+
+            ${adwGroup(
+              "2. Template & Output Settings",
+              adwCard(html`
+                ${adwRow(
+                  "Docx Template",
+                  s.templateFile
+                    ? html`Selected: <strong>${s.templateFile.name}</strong>`
+                    : html`Use <code>{snake_case_header}</code> placeholders in your Word document.`,
+                  html`
+                    <label class="btn btn-secondary cursor-pointer mb-0">
+                      ${s.templateFile ? "Change File" : "Choose .docx"}
+                      <input
+                        type="file"
+                        accept=".docx"
+                        class="hidden"
+                        @change="${(e) =>
+                          dispatch({
+                            type: "FILE_SELECTED",
+                            file: e.target.files[0],
+                          })}"
+                      >
+                    </label>
+                  `,
+                )}
+
+                ${withDisabledHint(
+                  !hasData,
+                  "Paste your Excel/Sheets data in Step 1 first so column names can be detected.",
+                  adwRow(
+                    "Filename Column",
+                    "Column used to name each generated .docx file",
+                    html`
+                      <select
+                        class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium"
+                        .value="${s.selectedColumn}"
+                        ?disabled="${!hasData}"
+                        @change="${(e) =>
+                          dispatch({
+                            type: "COLUMN_SELECTED",
+                            value: e.target.value,
+                          })}"
+                      >
+                        ${hasData
+                          ? s.headers.map((h) =>
+                            html`
+                              <option value="${h.key}">${h.original} ({${h
+                                .key}})</option>
+                            `
+                          )
+                          : html`<option value="">Paste data first...</option>`}
+                      </select>
+                    `,
+                  ),
+                )}
+              `),
+            )}
+
+            ${adwGroup(
+              "3. Generate & Download",
+              adwCard(html`
+                ${adwRow(
+                  "Generate Documents",
+                  !hasData
+                    ? "Waiting for source data in Step 1"
+                    : !hasTemplate
+                    ? "Waiting for a .docx template in Step 2"
+                    : `Ready to generate ${s.parsedData.length} .docx files`,
+                  html`
+                    <div class="flex items-center gap-3">
+                      ${withDisabledHint(
+                        !canGenerate && !s.isGenerating,
+                        !hasData
+                          ? "Please paste your Excel/Sheets data in Step 1 first."
+                          : "Please upload a .docx template file in Step 2 before generating.",
                         html`
-                          <option value="${h.key}">${h.original} ({${h
-                            .key}})</option>
-                        `
+                          <button
+                            class="btn btn-primary"
+                            @click="${handleGenerate}"
+                            ?disabled="${!canGenerate}"
+                          >
+                            ${s.isGenerating
+                              ? html`<div class="spinner border-white" style="width:1rem; height:1rem; border-width:2px;"></div> Generating...`
+                              : "Generate Zip"}
+                          </button>
+                        `,
                       )}
-                    </select>
-                  </div>
 
-                  <div class="flex items-center gap-4">
-                    <button
-                      class="btn btn-primary"
-                      @click="${handleGenerate}"
-                      ?disabled="${!s.templateFile || s.isGenerating}"
-                    >
-                      ${s.isGenerating ? html`<div class="spinner border-white" style="width:1rem; height:1rem; border-width:2px;"></div> Generating...` : "Generate Zip"}
-                    </button>
-
-                    ${s.downloadUrl
-                      ? html`
-                        <a
-                          href="${s.downloadUrl}"
-                          download="generated_documents.zip"
-                          class="btn btn-secondary text-primary font-bold"
-                        >
-                          Download ZIP
-                        </a>
-                      `
-                      : ""}
-                  </div>
-                `
-                : ""}
-            </div>
+                      ${s.downloadUrl
+                        ? html`
+                          <a
+                            href="${s.downloadUrl}"
+                            download="generated_documents.zip"
+                            class="btn btn-secondary text-primary font-bold"
+                          >
+                            Download ZIP
+                          </a>
+                        `
+                        : nothing}
+                    </div>
+                  `,
+                )}
+              `),
+            )}
           </div>
         `;
+      };
 
       const renderApp = () => {
         render(appTemplate(state), document.getElementById("app"));
