@@ -153,6 +153,11 @@ export class AppLayout extends HTMLElement {
           padding: 2rem 1rem;
         }
 
+        :host([full-width]) main {
+          max-width: 1440px;
+          padding: 1rem 1.25rem;
+        }
+
         .utility-pane {
           width: 0;
           background-color: var(--adw-window-bg);

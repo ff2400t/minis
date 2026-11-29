@@ -1,0 +1,3161 @@
+import { html, render } from "/vendor/lit-html.js";
+import {
+  adwCard,
+  adwGroup,
+  adwRow,
+  adwSegmentedControl,
+  adwStatusPage,
+} from "/components/ui.js";
+
+if (window.pdfjsLib) {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+}
+
+// --- State Management: Reducer Pattern ---
+
+// Default Advanced Extraction Parameters
+const DEFAULT_ADVANCED = {
+  minLineLength: 14,      // pt: Minimum length for lines to count as table borders (Lattice)
+  minColWidth: 14,        // pt: Minimum width between vertical lines / merge threshold (Lattice)
+  minRowHeight: 8,        // pt: Minimum height between horizontal lines / merge threshold (Lattice)
+  maxBorderThickness: 8,  // pt: Maximum thickness for filled bars to count as single ruling lines (Lattice)
+  yTolerance: 6,          // pt: Vertical text clustering tolerance (Stream)
+  minGutterWidth: 4,      // pt: Minimum whitespace gap between columns (Stream)
+  pruneEmptyCols: true,   // Automatically prune columns containing only whitespace
+  pruneEmptyRows: true,   // Automatically prune rows containing only whitespace
+
+  // OCR Advanced Settings
+  ocrPreprocess: 'otsu',          // 'otsu' | 'adaptive' | 'contrast' | 'none'
+  ocrUpscale: 2,                  // 1 | 2 | 3
+  ocrPsm: '6',                    // '6' (uniform block) | '3' (auto) | '11' (sparse) | '4' (single col)
+  ocrLang: 'eng',                 // language code
+  ocrWhitelistMode: 'all',        // 'all' | 'numeric' | 'alphanumeric' | 'custom'
+  ocrCustomWhitelist: '',         // custom string
+  ocrMinConfidence: 30,           // 0 - 90
+  ocrScope: 'auto',               // 'auto' | 'crop' | 'page'
+  ocrShowBoxes: true,             // draw detected boxes on canvas
+  ocrDenoise: true,               // 3x3 median filter
+  ocrInvert: false                // invert pixels
+};
+
+const savedAdvanced = localStorage.getItem('tabula_advanced_settings');
+const initialAdvanced = savedAdvanced ? { ...DEFAULT_ADVANCED, ...JSON.parse(savedAdvanced) } : { ...DEFAULT_ADVANCED };
+
+const initialState = {
+  // Document
+  pdfLoaded: false,
+  fileName: 'Demo_Godown_Summary.pdf',
+  numPages: 1,
+  currentPage: 1,
+  scale: 1.15,
+  loadingText: null,
+
+  // Extraction Modes & Settings
+  mode: 'lattice', // 'lattice' | 'stream'
+  scope: 'page', // 'page' | 'file'
+  autoMode: true,
+  pruneEmptyCols: initialAdvanced.pruneEmptyCols,
+  showBounds: true,
+  yTolerance: initialAdvanced.yTolerance,
+  advanced: initialAdvanced,
+
+  // Extraction Data
+  tableData: [],
+  visibleRowsLimit: 50,
+  isEditCutsMode: false,
+  ocrActive: false,
+  ocrProgress: null,
+  ocrResultMeta: null,
+  ocrWordBoxes: [],
+
+  // Modals & UI
+  modal: null, // null | 'info' | 'manualBounds' | 'advanced' | 'demos'
+  theme: localStorage.getItem('theme') || 'dark',
+  toast: null
+};
+
+function appReducer(state, action) {
+  switch (action.type) {
+    case 'SET_PDF_META':
+      return {
+        ...state,
+        pdfLoaded: true,
+        fileName: action.payload.name || state.fileName,
+        numPages: action.payload.numPages || 1,
+        currentPage: 1
+      };
+
+    case 'SET_PAGE':
+      return { ...state, currentPage: action.payload, ocrActive: false, ocrResultMeta: null, ocrWordBoxes: [] };
+
+    case 'SET_SCALE':
+      return { ...state, scale: action.payload };
+
+    case 'SET_MODE':
+      return { ...state, mode: action.payload, autoMode: action.user ? false : state.autoMode };
+
+    case 'SET_SCOPE':
+      return { ...state, scope: action.payload };
+
+    case 'SET_AUTO_MODE':
+      return { ...state, autoMode: action.payload };
+
+    case 'SET_PRUNE_COLS':
+      return {
+        ...state,
+        pruneEmptyCols: action.payload,
+        advanced: { ...state.advanced, pruneEmptyCols: action.payload }
+      };
+
+    case 'SET_SHOW_BOUNDS':
+      return { ...state, showBounds: action.payload };
+
+    case 'SET_Y_TOLERANCE':
+      return {
+        ...state,
+        yTolerance: action.payload,
+        advanced: { ...state.advanced, yTolerance: action.payload }
+      };
+
+    case 'SET_ADVANCED_SETTINGS': {
+      const nextAdv = { ...state.advanced, ...action.payload };
+      localStorage.setItem('tabula_advanced_settings', JSON.stringify(nextAdv));
+      return {
+        ...state,
+        advanced: nextAdv,
+        yTolerance: nextAdv.yTolerance ?? state.yTolerance,
+        pruneEmptyCols: nextAdv.pruneEmptyCols ?? state.pruneEmptyCols
+      };
+    }
+
+    case 'SET_TABLE_DATA':
+      return { ...state, tableData: action.payload, visibleRowsLimit: 50 };
+
+    case 'SET_VISIBLE_ROWS':
+      return { ...state, visibleRowsLimit: action.payload };
+
+    case 'SET_EDIT_CUTS':
+      return { ...state, isEditCutsMode: action.payload };
+
+    case 'SET_OCR_ACTIVE':
+      return { ...state, ocrActive: action.payload };
+
+    case 'SET_OCR_PROGRESS':
+      return { ...state, ocrProgress: action.payload };
+
+    case 'SET_OCR_RESULT':
+      return {
+        ...state,
+        ocrActive: true,
+        ocrResultMeta: action.payload.meta,
+        ocrWordBoxes: action.payload.wordBoxes || []
+      };
+
+    case 'CLEAR_OCR':
+      return {
+        ...state,
+        ocrActive: false,
+        ocrResultMeta: null,
+        ocrWordBoxes: []
+      };
+
+    case 'SET_LOADING':
+      return { ...state, loadingText: action.payload };
+
+    case 'OPEN_MODAL':
+      return { ...state, modal: action.payload };
+
+    case 'CLOSE_MODAL':
+      return { ...state, modal: null };
+
+    case 'SET_THEME':
+      return { ...state, theme: action.payload };
+
+    default:
+      return state;
+  }
+}
+
+class Store {
+  constructor(reducer, initState) {
+    this.reducer = reducer;
+    this.state = initState;
+    this.listeners = new Set();
+  }
+  getState() { return this.state; }
+  dispatch(action) {
+    this.state = this.reducer(this.state, action);
+    this.notify();
+  }
+  subscribe(listener) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+  notify() {
+    this.listeners.forEach(l => l(this.state));
+  }
+}
+
+const store = new Store(appReducer, initialState);
+
+// --- Toast Helper ---
+function showToast(msg, type = 'info') {
+  const box = document.getElementById('toastBox');
+  if (!box) return;
+  const t = document.createElement('div');
+  t.className = 'adw-toast';
+  t.innerHTML = `<span>${type === 'error' ? '⚠️' : 'ℹ️'}</span><span>${msg}</span>`;
+  box.appendChild(t);
+  setTimeout(() => {
+    t.style.opacity = '0';
+    t.style.transition = 'opacity 0.3s ease';
+    setTimeout(() => t.remove(), 300);
+  }, 3500);
+}
+
+// --- Tabula Core Engine Variables ---
+let currentPdfDoc = null;
+let currentRenderedViewport = null;
+let rawPageTextItems = [];
+let streamColumnDividers = [];
+let latticeResult = null;
+let pageCropAreas = {};           // per-page overrides  { pageNum: {x1,x2,y1,y2} }
+let customColumnDividers = {};    // per-page overrides  { pageNum: [x, ...] }
+let globalCropArea = null;        // global default crop applied to all pages
+let globalColumnDividers = null;  // global default cuts applied to all pages  [x, ...]
+let pageOverrideFlags = {};       // { pageNum: true } – pages the user explicitly customized
+let hoveredCutIdx = -1;
+
+// Helper: resolve effective crop for a page (page-override > global > null)
+function getEffectiveCrop(pageNum) {
+  if (pageOverrideFlags[pageNum] && pageCropAreas[pageNum]) return pageCropAreas[pageNum];
+  if (pageCropAreas[pageNum]) return pageCropAreas[pageNum];
+  return globalCropArea;
+}
+
+// Helper: resolve effective cuts for a page (page-override > global > null)
+function getEffectiveCuts(pageNum) {
+  if (pageOverrideFlags[pageNum] && customColumnDividers[pageNum]) return customColumnDividers[pageNum];
+  if (customColumnDividers[pageNum]) return customColumnDividers[pageNum];
+  return globalColumnDividers;
+}
+
+// Apply current page's crop+cuts as the global template for all pages
+function applyCurrentAsGlobal() {
+  const pageNum = store.getState().currentPage;
+  const crop = getEffectiveCrop(pageNum);
+  const cuts = getEffectiveCuts(pageNum) || (streamColumnDividers.length > 0 ? streamColumnDividers : null);
+  globalCropArea = crop ? { ...crop } : null;
+  globalColumnDividers = cuts ? [...cuts] : null;
+  pageOverrideFlags = {};
+  pageCropAreas = {};
+  customColumnDividers = {};
+  if (globalCropArea) pageCropAreas[pageNum] = { ...globalCropArea };
+  if (globalColumnDividers) customColumnDividers[pageNum] = [...globalColumnDividers];
+  updateCropBoxVisual();
+  drawDebugOverlay();
+  runExtraction();
+  showToast(`Applied Page ${pageNum} cuts & crop to all ${store.getState().numPages} pages!`);
+}
+
+// Revert current page back to global template
+function resetCurrentPageToGlobal() {
+  const pageNum = store.getState().currentPage;
+  delete pageOverrideFlags[pageNum];
+  if (globalCropArea) pageCropAreas[pageNum] = { ...globalCropArea };
+  else delete pageCropAreas[pageNum];
+  if (globalColumnDividers) customColumnDividers[pageNum] = [...globalColumnDividers];
+  else delete customColumnDividers[pageNum];
+  updateCropBoxVisual();
+  drawDebugOverlay();
+  runExtraction();
+  showToast(`Page ${pageNum} reset to all-pages template.`);
+}
+
+// Mark current page as having a per-page override (diverges from global)
+function markPageOverride(pageNum) {
+  pageOverrideFlags[pageNum] = true;
+}
+
+let dragAction = 'none';
+let activeHandle = null;
+let dragCutIdx = -1;
+let dragStartX = 0;
+let dragStartY = 0;
+let initialCropState = null;
+
+// --- Tabula Extraction Algorithms ---
+
+function preprocessMultiSpaceTextNodes(items) {
+  const result = [];
+  for (const item of items) {
+    const rawStr = item.str || '';
+    if (!rawStr.trim()) continue;
+
+    const baseStartX = item.transform[4];
+    const baseStartY = item.transform[5];
+    const fontWidth = item.width || 10;
+    const fontHeight = item.height || 10;
+
+    if (/\s{2,}|\t/.test(rawStr)) {
+      const parts = rawStr.split(/(\s{2,}|\t)/);
+      let currentOffsetChars = 0;
+      const totalChars = Math.max(1, rawStr.length);
+
+      for (const part of parts) {
+        if (!part) continue;
+        const partLen = part.length;
+        if (/^\s+$/.test(part) || part === '\t') {
+          currentOffsetChars += partLen;
+          continue;
+        }
+        const charRatio = currentOffsetChars / totalChars;
+        const nodeX = baseStartX + fontWidth * charRatio;
+        const nodeWidth = Math.max(12, fontWidth * (partLen / totalChars));
+
+        result.push({
+          str: part.trim(),
+          transform: [item.transform[0], item.transform[1], item.transform[2], item.transform[3], nodeX, baseStartY],
+          width: nodeWidth,
+          height: fontHeight
+        });
+        currentOffsetChars += partLen;
+      }
+    } else {
+      result.push(item);
+    }
+  }
+  return result;
+}
+
+function parseTabulaStream(items, yTolerance = 6, area = null, userDividers = null) {
+  if (!items || items.length === 0) return { matrix: [], dividers: [] };
+
+  const processedItems = preprocessMultiSpaceTextNodes(items);
+  let textNodes = processedItems.map(item => ({
+    text: (item.str || '').trim(),
+    x: item.transform[4],
+    y: item.transform[5],
+    width: item.width,
+    height: item.height || 10
+  })).filter(n => n.text.length > 0);
+
+  if (area) {
+    textNodes = textNodes.filter(n => {
+      const midX = n.x + n.width / 2;
+      const midY = n.y + n.height / 2;
+      return midX >= area.x1 && midX <= area.x2 && midY >= area.y1 && midY <= area.y2;
+    });
+  }
+
+  if (textNodes.length === 0) return { matrix: [], dividers: [] };
+
+  textNodes.sort((a, b) => b.y - a.y || a.x - b.x);
+
+  const rows = [];
+  let currentRow = [];
+  let currentY = null;
+
+  for (const node of textNodes) {
+    if (currentY === null || Math.abs(currentY - node.y) <= yTolerance) {
+      currentRow.push(node);
+      currentY = node.y;
+    } else {
+      rows.push(currentRow);
+      currentRow = [node];
+      currentY = node.y;
+    }
+  }
+  if (currentRow.length) rows.push(currentRow);
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  textNodes.forEach(n => {
+    if (n.x < minX) minX = n.x;
+    if (n.x + n.width > maxX) maxX = n.x + n.width;
+  });
+
+  const spanWidth = Math.ceil(maxX - minX);
+  if (spanWidth <= 0) return { matrix: [], dividers: [] };
+
+  const multiItemRows = rows.filter(r => (r.length >= 2 || (r.length === 1 && r[0].width <= spanWidth * 0.35)));
+  const rowsForDetection = multiItemRows.length >= 2 ? multiItemRows : rows;
+
+  const occupancy = new Float32Array(spanWidth + 1);
+  rowsForDetection.forEach(r => {
+    r.forEach(n => {
+      const start = Math.max(0, Math.floor(n.x - minX));
+      const end = Math.min(spanWidth, Math.ceil((n.x + n.width) - minX));
+      for (let i = start; i <= end; i++) {
+        occupancy[i] += 1;
+      }
+    });
+  });
+
+  const adv = store.getState().advanced || DEFAULT_ADVANCED;
+  const minGutterWidth = adv.minGutterWidth || 4;
+  const gutters = [];
+  let inGutter = false;
+  let gutterStart = 0;
+
+  for (let i = 0; i <= spanWidth; i++) {
+    if (occupancy[i] <= 0) {
+      if (!inGutter) { inGutter = true; gutterStart = i; }
+    } else {
+      if (inGutter) {
+        inGutter = false;
+        const gutterWidth = i - gutterStart;
+        if (gutterWidth >= minGutterWidth && gutterStart > 3 && i < spanWidth - 3) {
+          gutters.push({ xCut: minX + (gutterStart + i) / 2, width: gutterWidth });
+        }
+      }
+    }
+  }
+
+  let dividers = [];
+  if (userDividers && Array.isArray(userDividers) && userDividers.length > 0) {
+    dividers = [...userDividers].sort((a, b) => a - b);
+  } else {
+    dividers = gutters.map(g => g.xCut);
+    if (dividers.length < 2) {
+      const xStarts = [];
+      textNodes.forEach(n => {
+        const matched = xStarts.find(x => Math.abs(x - n.x) < 12);
+        if (!matched) xStarts.push(n.x);
+      });
+      xStarts.sort((a, b) => a - b);
+      if (xStarts.length > 1) {
+        const fallbackDividers = [];
+        for (let i = 0; i < xStarts.length - 1; i++) {
+          fallbackDividers.push((xStarts[i] + xStarts[i + 1]) / 2);
+        }
+        dividers = fallbackDividers;
+      }
+    }
+  }
+
+  const colBounds = [minX - 10, ...dividers, maxX + 10];
+  const numCols = colBounds.length - 1;
+
+  const matrix = rows.map(row => {
+    const tableRow = new Array(numCols).fill('');
+    for (const node of row) {
+      const midX = node.x + node.width / 2;
+      let assignedCol = -1;
+      for (let c = 0; c < numCols; c++) {
+        if (midX >= colBounds[c] && midX < colBounds[c + 1]) {
+          assignedCol = c;
+          break;
+        }
+      }
+      if (assignedCol === -1) {
+        assignedCol = midX < colBounds[0] ? 0 : numCols - 1;
+      }
+      tableRow[assignedCol] = tableRow[assignedCol] ? `${tableRow[assignedCol]} ${node.text}` : node.text;
+    }
+    return tableRow;
+  });
+
+  let finalMatrix = matrix;
+  if (adv.pruneEmptyRows) {
+    finalMatrix = finalMatrix.filter(row => row.some(cell => (cell || '').trim().length > 0));
+  }
+
+  return { matrix: finalMatrix, dividers, colBounds };
+}
+
+async function parseTabulaLattice(page, textItems, area = null) {
+  const adv = store.getState().advanced || DEFAULT_ADVANCED;
+  const minLineLen = Math.max(2, adv.minLineLength ?? 14);
+  const maxThickness = Math.max(1, adv.maxBorderThickness ?? 8);
+  const minColW = Math.max(2, adv.minColWidth ?? 14);
+  const minRowH = Math.max(2, adv.minRowHeight ?? 8);
+
+  const opList = await page.getOperatorList();
+  const OPS = pdfjsLib.OPS;
+  const lines = [];
+  let ctm = [1, 0, 0, 1, 0, 0];
+  const ctmStack = [];
+  let currentPt = [0, 0];
+
+  function multiplyMatrix(m1, m2) {
+    return [
+      m1[0] * m2[0] + m1[2] * m2[1],
+      m1[1] * m2[0] + m1[3] * m2[1],
+      m1[0] * m2[2] + m1[2] * m2[3],
+      m1[1] * m2[2] + m1[3] * m2[3],
+      m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+      m1[1] * m2[4] + m1[3] * m2[5] + m1[5]
+    ];
+  }
+
+  function transformPoint(p, m) {
+    return [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]];
+  }
+
+  function addSegment(p1, p2) {
+    const dx = Math.abs(p1[0] - p2[0]);
+    const dy = Math.abs(p1[1] - p2[1]);
+    if (dy <= 3.0 && dx >= minLineLen) {
+      lines.push({ x1: Math.min(p1[0], p2[0]), x2: Math.max(p1[0], p2[0]), y1: (p1[1] + p2[1]) / 2, y2: (p1[1] + p2[1]) / 2, dir: 'h' });
+    } else if (dx <= 3.0 && dy >= minLineLen) {
+      lines.push({ x1: (p1[0] + p2[0]) / 2, x2: (p1[0] + p2[0]) / 2, y1: Math.min(p1[1], p2[1]), y2: Math.max(p1[1], p2[1]), dir: 'v' });
+    }
+  }
+
+  function addRect(x, y, w, h) {
+    const p1 = transformPoint([x, y], ctm);
+    const p2 = transformPoint([x + w, y], ctm);
+    const p3 = transformPoint([x + w, y + h], ctm);
+    const p4 = transformPoint([x, y + h], ctm);
+    const realW = Math.abs(w * ctm[0]);
+    const realH = Math.abs(h * ctm[3]);
+
+    // Thin vertical bar / filled ruling line
+    if (realW <= maxThickness && realH >= minLineLen) {
+      lines.push({ x1: (p1[0] + p2[0]) / 2, x2: (p1[0] + p2[0]) / 2, y1: Math.min(p1[1], p4[1]), y2: Math.max(p1[1], p4[1]), dir: 'v' });
+      return;
+    }
+    // Thin horizontal bar / filled ruling line
+    if (realH <= maxThickness && realW >= minLineLen) {
+      lines.push({ x1: Math.min(p1[0], p2[0]), x2: Math.max(p1[0], p2[0]), y1: (p1[1] + p4[1]) / 2, y2: (p1[1] + p4[1]) / 2, dir: 'h' });
+      return;
+    }
+    addSegment(p1, p2); addSegment(p2, p3); addSegment(p3, p4); addSegment(p4, p1);
+  }
+
+  function parseOps(fnArray, argsArray) {
+    for (let i = 0; i < fnArray.length; i++) {
+      const fn = fnArray[i];
+      const args = argsArray[i];
+      if (fn === OPS.save) ctmStack.push([...ctm]);
+      else if (fn === OPS.restore && ctmStack.length) ctm = ctmStack.pop();
+      else if (fn === OPS.transform) ctm = multiplyMatrix(ctm, args);
+      else if (fn === OPS.rectangle) addRect(args[0], args[1], args[2], args[3]);
+      else if (fn === OPS.moveTo) currentPt = transformPoint([args[0], args[1]], ctm);
+      else if (fn === OPS.lineTo) {
+        const nextPt = transformPoint([args[0], args[1]], ctm);
+        addSegment(currentPt, nextPt);
+        currentPt = nextPt;
+      } else if (fn === OPS.constructPath) {
+        const subOps = args[0];
+        const coords = args[1];
+        let cIdx = 0;
+        for (const subOp of subOps) {
+          if (subOp === OPS.moveTo) {
+            currentPt = transformPoint([coords[cIdx], coords[cIdx + 1]], ctm);
+            cIdx += 2;
+          } else if (subOp === OPS.lineTo) {
+            const nextPt = transformPoint([coords[cIdx], coords[cIdx + 1]], ctm);
+            addSegment(currentPt, nextPt);
+            currentPt = nextPt;
+            cIdx += 2;
+          } else if (subOp === OPS.rectangle) {
+            addRect(coords[cIdx], coords[cIdx + 1], coords[cIdx + 2], coords[cIdx + 3]);
+            cIdx += 4;
+          }
+        }
+      } else if (fn === OPS.paintFormXObject && page.objs) {
+        try {
+          const xobj = page.objs.get(args[0]);
+          if (xobj && xobj.opList) parseOps(xobj.opList.fnArray, xobj.opList.argsArray);
+        } catch (e) {}
+      }
+    }
+  }
+
+  parseOps(opList.fnArray, opList.argsArray);
+
+  let filteredLines = lines;
+  if (area) {
+    filteredLines = lines.filter(l => (
+      Math.max(l.x1, l.x2) >= area.x1 && Math.min(l.x1, l.x2) <= area.x2 &&
+      Math.max(l.y1, l.y2) >= area.y1 && Math.min(l.y1, l.y2) <= area.y2
+    ));
+  }
+
+  const hLines = filteredLines.filter(l => l.dir === 'h');
+  const vLines = filteredLines.filter(l => l.dir === 'v');
+
+  if (hLines.length < 2 || vLines.length < 2) {
+    return { matrix: [], lines: filteredLines, error: 'Insufficient ruling lines detected for Lattice mode.' };
+  }
+
+  hLines.sort((a, b) => b.y1 - a.y1);
+  const yClusters = [];
+  for (const line of hLines) {
+    let matched = false;
+    for (const cluster of yClusters) {
+      if (Math.abs(cluster.baseY - line.y1) <= minRowH) {
+        cluster.lines.push(line);
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) yClusters.push({ baseY: line.y1, lines: [line] });
+  }
+  const finalY = yClusters.map(c => c.lines.reduce((acc, l) => acc + l.y1, 0) / c.lines.length);
+
+  vLines.sort((a, b) => a.x1 - b.x1);
+  const xClusters = [];
+  for (const line of vLines) {
+    let matched = false;
+    for (const cluster of xClusters) {
+      if (Math.abs(cluster.baseX - line.x1) <= minColW) {
+        cluster.lines.push(line);
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) xClusters.push({ baseX: line.x1, lines: [line] });
+  }
+  const finalX = xClusters.map(c => c.lines.reduce((acc, l) => acc + l.x1, 0) / c.lines.length);
+
+  finalY.sort((a, b) => b - a);
+  finalX.sort((a, b) => a - b);
+
+  // Merge close X clusters (< minColW apart) to prevent splitting columns and empty phantom cells
+  const mergedX = [];
+  for (const x of finalX) {
+    if (mergedX.length === 0) {
+      mergedX.push(x);
+    } else {
+      const lastIdx = mergedX.length - 1;
+      if (x - mergedX[lastIdx] < minColW) {
+        mergedX[lastIdx] = (mergedX[lastIdx] + x) / 2;
+      } else {
+        mergedX.push(x);
+      }
+    }
+  }
+
+  // Merge close Y clusters (< minRowH apart) to prevent splitting rows
+  const mergedY = [];
+  for (const y of finalY) {
+    if (mergedY.length === 0) {
+      mergedY.push(y);
+    } else {
+      const lastIdx = mergedY.length - 1;
+      if (Math.abs(mergedY[lastIdx] - y) < minRowH) {
+        mergedY[lastIdx] = (mergedY[lastIdx] + y) / 2;
+      } else {
+        mergedY.push(y);
+      }
+    }
+  }
+
+  if (mergedY.length < 2 || mergedX.length < 2) {
+    return { matrix: [], lines: filteredLines, error: 'Insufficient distinct ruling lines for Lattice mode.' };
+  }
+
+  const numRows = mergedY.length - 1;
+  const numCols = mergedX.length - 1;
+  let matrix = Array.from({ length: numRows }, () => new Array(numCols).fill(''));
+
+  const nodes = textItems.map(item => ({
+    text: (item.str || '').trim(),
+    x: item.transform[4],
+    y: item.transform[5],
+    width: item.width,
+    height: item.height || 10
+  })).filter(n => n.text.length > 0);
+
+  for (const node of nodes) {
+    const cx = node.x + node.width / 2;
+    const cy = node.y + node.height / 2;
+    let rIdx = -1;
+    for (let r = 0; r < numRows; r++) {
+      if (cy <= mergedY[r] + 3 && cy >= mergedY[r + 1] - 3) { rIdx = r; break; }
+    }
+    let cIdx = -1;
+    for (let c = 0; c < numCols; c++) {
+      if (cx >= mergedX[c] - 3 && cx <= mergedX[c + 1] + 3) { cIdx = c; break; }
+    }
+    if (rIdx !== -1 && cIdx !== -1) {
+      matrix[rIdx][cIdx] = matrix[rIdx][cIdx] ? `${matrix[rIdx][cIdx]} ${node.text}` : node.text;
+    }
+  }
+
+  // Automatically prune completely empty rows and completely empty columns if enabled
+  if (adv.pruneEmptyRows) {
+    matrix = matrix.filter(row => row.some(cell => (cell || '').trim().length > 0));
+  }
+
+  if (adv.pruneEmptyCols && matrix.length > 0) {
+    const activeCols = [];
+    const nCols = matrix[0].length;
+    for (let c = 0; c < nCols; c++) {
+      let hasVal = false;
+      for (let r = 0; r < matrix.length; r++) {
+        if ((matrix[r][c] || '').trim().length > 0) { hasVal = true; break; }
+      }
+      if (hasVal) activeCols.push(c);
+    }
+    if (activeCols.length > 0 && activeCols.length < nCols) {
+      matrix = matrix.map(row => activeCols.map(cIdx => row[cIdx]));
+    }
+  }
+
+  return { matrix, lines: filteredLines, yClusters: mergedY, xClusters: mergedX, error: null };
+}
+
+function pruneEmptyColumns(matrix) {
+  if (!store.getState().pruneEmptyCols || !matrix || matrix.length === 0) return matrix;
+  const numCols = matrix[0] ? matrix[0].length : 0;
+  if (numCols <= 1) return matrix;
+
+  const activeCols = [];
+  for (let c = 0; c < numCols; c++) {
+    let hasVal = false;
+    for (let r = 0; r < matrix.length; r++) {
+      if ((matrix[r][c] || '').trim().length > 0) { hasVal = true; break; }
+    }
+    if (hasVal) activeCols.push(c);
+  }
+  if (activeCols.length > 0 && activeCols.length < numCols) {
+    return matrix.map(row => activeCols.map(cIdx => row[cIdx]));
+  }
+  return matrix;
+}
+
+function autoDetectTableArea(items) {
+  if (!items || items.length === 0) return null;
+  const nodes = items.map(item => ({
+    x: item.transform[4],
+    y: item.transform[5],
+    width: item.width,
+    height: item.height || 10,
+    text: (item.str || '').trim()
+  })).filter(n => n.text.length > 0);
+
+  nodes.sort((a, b) => b.y - a.y);
+  const rows = [];
+  let cur = [];
+  let curY = null;
+  for (const n of nodes) {
+    if (curY === null || Math.abs(curY - n.y) <= 6) {
+      cur.push(n);
+      curY = n.y;
+    } else {
+      rows.push(cur);
+      cur = [n];
+      curY = n.y;
+    }
+  }
+  if (cur.length) rows.push(cur);
+
+  const tableRows = rows.filter(r => r.length >= 2);
+  if (tableRows.length < 2) return null;
+
+  let minY = Infinity, maxY = -Infinity;
+  let minX = Infinity, maxX = -Infinity;
+  tableRows.forEach(row => {
+    row.forEach(n => {
+      if (n.y < minY) minY = n.y;
+      if (n.y + n.height > maxY) maxY = n.y + n.height;
+      if (n.x < minX) minX = n.x;
+      if (n.x + n.width > maxX) maxX = n.x + n.width;
+    });
+  });
+
+  return {
+    x1: Math.max(0, minX - 10),
+    x2: maxX + 10,
+    y1: Math.max(0, minY - 10),
+    y2: maxY + 10
+  };
+}
+
+async function autoSelectMode() {
+  if (!currentPdfDoc || !store.getState().autoMode) return;
+  try {
+    const page = await currentPdfDoc.getPage(store.getState().currentPage);
+    const opList = await page.getOperatorList();
+    const OPS = pdfjsLib.OPS;
+
+    let lineOpCount = 0;
+    for (let i = 0; i < opList.fnArray.length; i++) {
+      const fn = opList.fnArray[i];
+      if (fn === OPS.rectangle || fn === OPS.lineTo || fn === OPS.constructPath) {
+        lineOpCount++;
+      }
+    }
+    const detectedMode = lineOpCount > 15 ? 'lattice' : 'stream';
+    store.dispatch({ type: 'SET_MODE', payload: detectedMode });
+  } catch (err) {
+    console.error('Auto mode detection error:', err);
+  }
+}
+
+// --- PDF Rendering & Workflow ---
+
+async function loadPDF(source, name = 'document.pdf') {
+  store.dispatch({ type: 'SET_LOADING', payload: 'Loading PDF document...' });
+  pageCropAreas = {};
+  customColumnDividers = {};
+  globalCropArea = null;
+  globalColumnDividers = null;
+  pageOverrideFlags = {};
+
+  try {
+    if (!window.pdfjsLib) throw new Error('PDF.js library not loaded.');
+    const loadingTask = pdfjsLib.getDocument(source);
+    currentPdfDoc = await loadingTask.promise;
+
+    store.dispatch({
+      type: 'SET_PDF_META',
+      payload: { name, numPages: currentPdfDoc.numPages }
+    });
+
+    const page1 = await currentPdfDoc.getPage(1);
+    const viewportWrap = document.getElementById('viewportWrap');
+    if (viewportWrap) {
+      const availWidth = viewportWrap.clientWidth - 48;
+      if (availWidth > 0) {
+        const unscaled = page1.getViewport({ scale: 1.0 });
+        const fitScale = Math.min(Math.max(availWidth / unscaled.width, 0.6), 2.0);
+        store.dispatch({ type: 'SET_SCALE', payload: fitScale });
+      }
+    }
+
+    await renderPage(1);
+  } catch (err) {
+    console.error('PDF Load Error:', err);
+    showToast('Error loading PDF: ' + err.message, 'error');
+  } finally {
+    store.dispatch({ type: 'SET_LOADING', payload: null });
+  }
+}
+
+async function renderPage(pageNum) {
+  if (!currentPdfDoc) return;
+  store.dispatch({ type: 'SET_LOADING', payload: `Rendering Page ${pageNum}...` });
+
+  try {
+    const page = await currentPdfDoc.getPage(pageNum);
+    const viewport = page.getViewport({ scale: store.getState().scale });
+    currentRenderedViewport = viewport;
+
+    const pdfCanvas = document.getElementById('pdfCanvas');
+    const overlayCanvas = document.getElementById('overlayCanvas');
+    const canvasWrapper = document.getElementById('canvasWrapper');
+
+    if (pdfCanvas && overlayCanvas && canvasWrapper) {
+      pdfCanvas.height = viewport.height;
+      pdfCanvas.width = viewport.width;
+      overlayCanvas.height = viewport.height;
+      overlayCanvas.width = viewport.width;
+
+      canvasWrapper.style.width = `${viewport.width}px`;
+      canvasWrapper.style.height = `${viewport.height}px`;
+
+      const ctx = pdfCanvas.getContext('2d');
+      await page.render({ canvasContext: ctx, viewport }).promise;
+    }
+
+    if (!store.getState().ocrActive) {
+      const tc = await page.getTextContent();
+      rawPageTextItems = tc.items;
+    }
+
+    if (store.getState().autoMode) {
+      await autoSelectMode();
+    }
+
+    if (!pageCropAreas[pageNum]) {
+      if (globalCropArea) {
+        // Inherit global crop template
+        pageCropAreas[pageNum] = { ...globalCropArea };
+      } else {
+        pageCropAreas[pageNum] = autoDetectTableArea(rawPageTextItems);
+      }
+    }
+    // Inherit global cuts if none set for this page
+    if (!customColumnDividers[pageNum] && globalColumnDividers) {
+      customColumnDividers[pageNum] = [...globalColumnDividers];
+    }
+
+    updateCropBoxVisual();
+    await runExtraction();
+  } catch (err) {
+    console.error('Render error:', err);
+    showToast('Error rendering page: ' + err.message, 'error');
+  } finally {
+    store.dispatch({ type: 'SET_LOADING', payload: null });
+  }
+}
+
+async function runExtraction() {
+  if (!currentPdfDoc) return;
+  const s = store.getState();
+
+  try {
+    let combinedMatrix = [];
+    const currentPageNum = s.currentPage;
+
+    if (s.scope === 'file') {
+      let streamFallbackCount = 0;
+      const totalPages = currentPdfDoc.numPages;
+
+      for (let p = 1; p <= totalPages; p++) {
+        store.dispatch({ type: 'SET_LOADING', payload: `Extracting Page ${p} of ${totalPages}...` });
+        await new Promise(r => setTimeout(r, 0));
+
+        const page = await currentPdfDoc.getPage(p);
+        let items = [];
+        if (p === currentPageNum && rawPageTextItems.length && !s.ocrActive) {
+          items = rawPageTextItems;
+        } else {
+          const tc = await page.getTextContent();
+          items = tc.items;
+        }
+
+        const pageCrop = getEffectiveCrop(p);
+        const userCuts = getEffectiveCuts(p);
+        let pMatrix = [];
+
+        if (s.mode === 'lattice') {
+          const res = await parseTabulaLattice(page, items, pageCrop);
+          if (res.error || !res.matrix || res.matrix.length === 0) {
+            const streamRes = parseTabulaStream(items, s.yTolerance, pageCrop, userCuts);
+            pMatrix = streamRes.matrix || [];
+            if (pMatrix.length > 0) streamFallbackCount++;
+          } else {
+            pMatrix = res.matrix || [];
+          }
+        } else {
+          const res = parseTabulaStream(items, s.yTolerance, pageCrop, userCuts);
+          pMatrix = res.matrix || [];
+        }
+
+        if (pMatrix.length) {
+          pMatrix = pruneEmptyColumns(pMatrix);
+          if (combinedMatrix.length > 0 && pMatrix.length > 1) {
+            if (JSON.stringify(pMatrix[0]) === JSON.stringify(combinedMatrix[0])) {
+              pMatrix = pMatrix.slice(1);
+            }
+          }
+          combinedMatrix.push(...pMatrix);
+        }
+      }
+
+      if (streamFallbackCount > 0 && s.mode === 'lattice') {
+        showToast(`${streamFallbackCount} page(s) lacked ruling lines and automatically fell back to Stream extraction.`, 'info');
+      }
+    } else {
+      store.dispatch({ type: 'SET_LOADING', payload: 'Extracting page table...' });
+      await new Promise(r => setTimeout(r, 0));
+
+      const page = await currentPdfDoc.getPage(currentPageNum);
+      const pageCrop = getEffectiveCrop(currentPageNum);
+      const userCuts = getEffectiveCuts(currentPageNum);
+
+      if (s.mode === 'lattice') {
+        const res = await parseTabulaLattice(page, rawPageTextItems, pageCrop);
+        latticeResult = res;
+        if (res.error) {
+          showToast(`${res.error} Switch to Stream mode for whitespace-based extraction.`, 'error');
+          combinedMatrix = [];
+        } else {
+          combinedMatrix = pruneEmptyColumns(res.matrix || []);
+        }
+      } else {
+        const res = parseTabulaStream(rawPageTextItems, s.yTolerance, pageCrop, userCuts);
+        streamColumnDividers = res.dividers || [];
+        combinedMatrix = pruneEmptyColumns(res.matrix || []);
+      }
+    }
+
+    store.dispatch({ type: 'SET_TABLE_DATA', payload: combinedMatrix });
+    drawDebugOverlay();
+  } catch (err) {
+    console.error('Extraction error:', err);
+    showToast('Extraction failed: ' + err.message, 'error');
+  } finally {
+    store.dispatch({ type: 'SET_LOADING', payload: null });
+  }
+}
+
+// --- Interactive Viewport Overlay & Crop Handlers ---
+
+function updateCropBoxVisual() {
+  const cropBox = document.getElementById('cropBox');
+  if (!cropBox) return;
+
+  const pageNum = store.getState().currentPage;
+  const cropArea = getEffectiveCrop(pageNum);
+  if (!cropArea || !currentRenderedViewport) {
+    cropBox.style.display = 'none';
+    return;
+  }
+  const vp = currentRenderedViewport;
+  const [vX1, vY1] = vp.convertToViewportPoint(cropArea.x1, cropArea.y2);
+  const [vX2, vY2] = vp.convertToViewportPoint(cropArea.x2, cropArea.y1);
+
+  cropBox.style.left = `${Math.min(vX1, vX2)}px`;
+  cropBox.style.top = `${Math.min(vY1, vY2)}px`;
+  cropBox.style.width = `${Math.abs(vX2 - vX1)}px`;
+  cropBox.style.height = `${Math.abs(vY2 - vY1)}px`;
+  cropBox.style.display = 'block';
+}
+
+function drawDebugOverlay() {
+  const overlayCanvas = document.getElementById('overlayCanvas');
+  if (!overlayCanvas || !currentRenderedViewport) return;
+
+  const oCtx = overlayCanvas.getContext('2d');
+  oCtx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+  if (!store.getState().showBounds) return;
+
+  const vp = currentRenderedViewport;
+  const s = store.getState();
+  const pageNum = s.currentPage;
+  const cropArea = getEffectiveCrop(pageNum);
+
+  if (s.mode === 'stream' && streamColumnDividers.length > 0) {
+    const yTop = cropArea ? cropArea.y2 : vp.viewBox[3];
+    const yBottom = cropArea ? cropArea.y1 : 0;
+
+    streamColumnDividers.forEach((x, idx) => {
+      const [px1, py1] = vp.convertToViewportPoint(x, yTop);
+      const [px2, py2] = vp.convertToViewportPoint(x, yBottom);
+
+      const isHovered = idx === hoveredCutIdx;
+      oCtx.lineWidth = isHovered ? 3 : 1.5;
+      oCtx.strokeStyle = isHovered ? '#f59e0b' : 'rgba(239, 68, 68, 0.85)';
+      oCtx.setLineDash(isHovered ? [] : [4, 4]);
+
+      oCtx.beginPath();
+      oCtx.moveTo(px1, py1);
+      oCtx.lineTo(px2, py2);
+      oCtx.stroke();
+
+      if (s.isEditCutsMode || isHovered) {
+        oCtx.fillStyle = isHovered ? '#f59e0b' : '#ef4444';
+        oCtx.beginPath(); oCtx.arc(px1, py1, 4, 0, Math.PI * 2); oCtx.fill();
+        oCtx.beginPath(); oCtx.arc(px2, py2, 4, 0, Math.PI * 2); oCtx.fill();
+      }
+    });
+    oCtx.setLineDash([]);
+  } else if (s.mode === 'lattice' && latticeResult && latticeResult.lines) {
+    oCtx.lineWidth = 1.5;
+    oCtx.strokeStyle = 'rgba(59, 130, 246, 0.75)';
+    latticeResult.lines.forEach(l => {
+      const [p1x, p1y] = vp.convertToViewportPoint(l.x1, l.y1);
+      const [p2x, p2y] = vp.convertToViewportPoint(l.x2, l.y2);
+      oCtx.beginPath();
+      oCtx.moveTo(p1x, p1y);
+      oCtx.lineTo(p2x, p2y);
+      oCtx.stroke();
+    });
+  }
+
+  // Draw OCR Word Bounding Boxes when active
+  if (s.ocrActive && (s.advanced?.ocrShowBoxes ?? true) && s.ocrWordBoxes && s.ocrWordBoxes.length > 0) {
+    oCtx.save();
+    s.ocrWordBoxes.forEach(wb => {
+      if (!wb.pdfRect) return;
+      const [px1, py1] = vp.convertToViewportPoint(wb.pdfRect.x1, wb.pdfRect.y2);
+      const [px2, py2] = vp.convertToViewportPoint(wb.pdfRect.x2, wb.pdfRect.y1);
+      const bx = Math.min(px1, px2);
+      const by = Math.min(py1, py2);
+      const bw = Math.max(2, Math.abs(px2 - px1));
+      const bh = Math.max(2, Math.abs(py2 - py1));
+
+      let strokeColor = 'rgba(34, 197, 94, 0.75)'; // green >= 80%
+      let fillColor = 'rgba(34, 197, 94, 0.12)';
+      if (wb.confidence < 50) {
+        strokeColor = 'rgba(239, 68, 68, 0.75)'; // red < 50%
+        fillColor = 'rgba(239, 68, 68, 0.12)';
+      } else if (wb.confidence < 80) {
+        strokeColor = 'rgba(245, 158, 11, 0.75)'; // amber 50-80%
+        fillColor = 'rgba(245, 158, 11, 0.12)';
+      }
+
+      oCtx.strokeStyle = strokeColor;
+      oCtx.fillStyle = fillColor;
+      oCtx.lineWidth = 1;
+      oCtx.fillRect(bx, by, bw, bh);
+      oCtx.strokeRect(bx, by, bw, bh);
+    });
+    oCtx.restore();
+  }
+}
+
+function getEventCoords(e) {
+  const canvasWrapper = document.getElementById('canvasWrapper');
+  if (!canvasWrapper) return { x: 0, y: 0 };
+  const rect = canvasWrapper.getBoundingClientRect();
+  const clientX = e.touches && e.touches.length > 0 ? e.touches[0].clientX : (e.changedTouches && e.changedTouches.length > 0 ? e.changedTouches[0].clientX : e.clientX);
+  const clientY = e.touches && e.touches.length > 0 ? e.touches[0].clientY : (e.changedTouches && e.changedTouches.length > 0 ? e.changedTouches[0].clientY : e.clientY);
+  return {
+    x: Math.max(0, Math.min(rect.width, clientX - rect.left)),
+    y: Math.max(0, Math.min(rect.height, clientY - rect.top))
+  };
+}
+
+// ─── Shared drag/crop logic (used by both mouse and touch) ─────────────
+function handleDragStart(e, canvasWrapper, cropBox) {
+  if (!currentRenderedViewport) return;
+  const coords = getEventCoords(e);
+  const pageNum = store.getState().currentPage;
+
+  const handleTarget = e.target.closest('.crop-handle');
+  if (handleTarget && (pageCropAreas[pageNum] || globalCropArea)) {
+    dragAction = 'resizeCrop';
+    activeHandle = handleTarget.dataset.handle;
+    initialCropState = { ...(pageCropAreas[pageNum] || globalCropArea) };
+    dragStartX = coords.x;
+    dragStartY = coords.y;
+    if (e.stopPropagation) e.stopPropagation();
+    return;
+  }
+
+  if (hoveredCutIdx !== -1) {
+    dragAction = 'moveCut';
+    dragCutIdx = hoveredCutIdx;
+    dragStartX = coords.x;
+    dragStartY = coords.y;
+    if (e.stopPropagation) e.stopPropagation();
+    return;
+  }
+
+  if (store.getState().isEditCutsMode) {
+    const vp = currentRenderedViewport;
+    const [pdfX] = vp.convertToPdfPoint(coords.x, coords.y);
+    if (!customColumnDividers[pageNum]) {
+      customColumnDividers[pageNum] = [...(getEffectiveCuts(pageNum) || streamColumnDividers)];
+    }
+    customColumnDividers[pageNum].push(pdfX);
+    if (globalColumnDividers) markPageOverride(pageNum);
+    runExtraction();
+    return;
+  }
+
+  dragAction = 'createCrop';
+  dragStartX = coords.x;
+  dragStartY = coords.y;
+  cropBox.style.left = `${dragStartX}px`;
+  cropBox.style.top = `${dragStartY}px`;
+  cropBox.style.width = '0px';
+  cropBox.style.height = '0px';
+  cropBox.style.display = 'block';
+}
+
+function handleDragMove(e, canvasWrapper) {
+  if (!currentRenderedViewport) return;
+  if (e.preventDefault) e.preventDefault(); // stop page scroll on touch
+  const coords = getEventCoords(e);
+  const vp = currentRenderedViewport;
+  const pageNum = store.getState().currentPage;
+  const s = store.getState();
+  const cropBox = document.getElementById('cropBox');
+
+  if (dragAction === 'none' && s.mode === 'stream' && streamColumnDividers.length > 0) {
+    let nearestIdx = -1;
+    let minDist = 8;
+    streamColumnDividers.forEach((x, idx) => {
+      const [px] = vp.convertToViewportPoint(x, 0);
+      const dist = Math.abs(px - coords.x);
+      if (dist < minDist) { minDist = dist; nearestIdx = idx; }
+    });
+    if (nearestIdx !== hoveredCutIdx) {
+      hoveredCutIdx = nearestIdx;
+      canvasWrapper.style.cursor = hoveredCutIdx !== -1 ? 'col-resize' : (s.isEditCutsMode ? 'crosshair' : 'default');
+      drawDebugOverlay();
+    }
+  }
+
+  if (dragAction === 'resizeCrop' && initialCropState) {
+    const [pdfX1, pdfY1] = vp.convertToPdfPoint(dragStartX, dragStartY);
+    const [pdfX2, pdfY2] = vp.convertToPdfPoint(coords.x, coords.y);
+    const dx = pdfX2 - pdfX1;
+    const dy = pdfY2 - pdfY1;
+
+    let { x1, y1, x2, y2 } = initialCropState;
+    if (activeHandle.includes('w')) x1 += dx;
+    if (activeHandle.includes('e')) x2 += dx;
+    if (activeHandle.includes('s')) y1 += dy;
+    if (activeHandle.includes('n')) y2 += dy;
+
+    pageCropAreas[pageNum] = {
+      x1: Math.min(x1, x2 - 10),
+      x2: Math.max(x2, x1 + 10),
+      y1: Math.min(y1, y2 - 10),
+      y2: Math.max(y2, y1 + 10)
+    };
+    if (globalCropArea) markPageOverride(pageNum);
+    updateCropBoxVisual();
+    drawDebugOverlay();
+  } else if (dragAction === 'moveCut' && dragCutIdx !== -1) {
+    const [pdfX] = vp.convertToPdfPoint(coords.x, coords.y);
+    if (!customColumnDividers[pageNum]) {
+      customColumnDividers[pageNum] = [...(getEffectiveCuts(pageNum) || streamColumnDividers)];
+    }
+    customColumnDividers[pageNum][dragCutIdx] = pdfX;
+    if (globalColumnDividers) markPageOverride(pageNum);
+    drawDebugOverlay();
+  } else if (dragAction === 'createCrop' && cropBox) {
+    const left = Math.min(dragStartX, coords.x);
+    const top = Math.min(dragStartY, coords.y);
+    const width = Math.abs(coords.x - dragStartX);
+    const height = Math.abs(coords.y - dragStartY);
+    cropBox.style.left = `${left}px`;
+    cropBox.style.top = `${top}px`;
+    cropBox.style.width = `${width}px`;
+    cropBox.style.height = `${height}px`;
+  }
+}
+
+function handleDragEnd(e) {
+  if (dragAction === 'none' || !currentRenderedViewport) return;
+  const coords = getEventCoords(e);
+  const pageNum = store.getState().currentPage;
+
+  if (dragAction === 'createCrop' && Math.abs(coords.x - dragStartX) > 20 && Math.abs(coords.y - dragStartY) > 20) {
+    const vp = currentRenderedViewport;
+    const [pdfX1, pdfY1] = vp.convertToPdfPoint(Math.min(dragStartX, coords.x), Math.max(dragStartY, coords.y));
+    const [pdfX2, pdfY2] = vp.convertToPdfPoint(Math.max(dragStartX, coords.x), Math.min(dragStartY, coords.y));
+
+    pageCropAreas[pageNum] = {
+      x1: Math.min(pdfX1, pdfX2),
+      x2: Math.max(pdfX1, pdfX2),
+      y1: Math.min(pdfY1, pdfY2),
+      y2: Math.max(pdfY1, pdfY2)
+    };
+    runExtraction();
+  } else if (dragAction === 'resizeCrop' || dragAction === 'moveCut') {
+    runExtraction();
+  }
+
+  dragAction = 'none';
+  activeHandle = null;
+  dragCutIdx = -1;
+}
+// ────────────────────────────────────────────────────────────────────────
+
+function setupDragListeners() {
+  const canvasWrapper = document.getElementById('canvasWrapper');
+  const cropBox = document.getElementById('cropBox');
+  if (!canvasWrapper || !cropBox) return;
+
+  // ── Mouse events ──────────────────────────────────────────────────────
+  canvasWrapper.onmousedown = (e) => handleDragStart(e, canvasWrapper, cropBox);
+  window.onmousemove = (e) => handleDragMove(e, canvasWrapper);
+  window.onmouseup = (e) => handleDragEnd(e);
+
+  // ── Touch events (passive:false so we can call preventDefault to block scroll) ──
+  canvasWrapper.addEventListener('touchstart', (e) => {
+    // Only intercept single-finger touch; let pinch-zoom pass through
+    if (e.touches.length !== 1) return;
+    e.preventDefault();
+    handleDragStart(e, canvasWrapper, cropBox);
+  }, { passive: false });
+
+  // Attach touchmove/end to the wrapper itself (not window) so the gesture
+  // stays local to the canvas even if the finger slides outside.
+  canvasWrapper.addEventListener('touchmove', (e) => {
+    if (e.touches.length !== 1) return;
+    e.preventDefault();
+    handleDragMove(e, canvasWrapper);
+  }, { passive: false });
+
+  canvasWrapper.addEventListener('touchend', (e) => {
+    handleDragEnd(e);
+  }, { passive: true });
+
+  canvasWrapper.addEventListener('touchcancel', () => {
+    dragAction = 'none';
+    activeHandle = null;
+    dragCutIdx = -1;
+  }, { passive: true });
+
+  canvasWrapper.oncontextmenu = (e) => {
+    if (hoveredCutIdx !== -1) {
+      e.preventDefault();
+      const pageNum = store.getState().currentPage;
+      if (!customColumnDividers[pageNum]) customColumnDividers[pageNum] = [...(getEffectiveCuts(pageNum) || streamColumnDividers)];
+      customColumnDividers[pageNum].splice(hoveredCutIdx, 1);
+      if (globalColumnDividers) markPageOverride(pageNum);
+      hoveredCutIdx = -1;
+      showToast('Cut line removed.');
+      runExtraction();
+    }
+  };
+
+  canvasWrapper.ondblclick = () => {
+    if (hoveredCutIdx !== -1) {
+      const pageNum = store.getState().currentPage;
+      if (!customColumnDividers[pageNum]) customColumnDividers[pageNum] = [...(getEffectiveCuts(pageNum) || streamColumnDividers)];
+      customColumnDividers[pageNum].splice(hoveredCutIdx, 1);
+      if (globalColumnDividers) markPageOverride(pageNum);
+      hoveredCutIdx = -1;
+      showToast('Cut line removed.');
+      runExtraction();
+    }
+  };
+}
+
+// --- OCR Preprocessing Pipeline ---
+function preprocessImage(canvas, options = {}) {
+  const {
+    mode = 'otsu',      // 'otsu' | 'adaptive' | 'contrast' | 'none'
+    invert = false,
+    denoise = true
+  } = options;
+
+  if (mode === 'none' && !invert && !denoise) return canvas;
+
+  const ctx = canvas.getContext('2d');
+  const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const data = imgData.data;
+  const w = canvas.width;
+  const h = canvas.height;
+  const totalPixels = w * h;
+
+  const gray = new Uint8ClampedArray(totalPixels);
+  for (let i = 0; i < totalPixels; i++) {
+    const idx = i * 4;
+    let lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+    if (mode === 'contrast') {
+      lum = (lum - 128) * 1.35 + 128 + 5;
+    }
+    lum = Math.max(0, Math.min(255, lum));
+    if (invert) lum = 255 - lum;
+    gray[i] = lum;
+  }
+
+  let processedGray = gray;
+  if (denoise && w > 4 && h > 4) {
+    processedGray = new Uint8ClampedArray(totalPixels);
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        const c = y * w + x;
+        const v = [
+          gray[c - w - 1], gray[c - w], gray[c - w + 1],
+          gray[c - 1],     gray[c],     gray[c + 1],
+          gray[c + w - 1], gray[c + w], gray[c + w + 1]
+        ];
+        v.sort((a, b) => a - b);
+        processedGray[c] = v[4];
+      }
+    }
+    for (let x = 0; x < w; x++) {
+      processedGray[x] = gray[x];
+      processedGray[(h - 1) * w + x] = gray[(h - 1) * w + x];
+    }
+    for (let y = 0; y < h; y++) {
+      processedGray[y * w] = gray[y * w];
+      processedGray[y * w + w - 1] = gray[y * w + w - 1];
+    }
+  }
+
+  if (mode === 'otsu') {
+    const hist = new Int32Array(256);
+    for (let i = 0; i < totalPixels; i++) hist[processedGray[i]]++;
+
+    let sum = 0;
+    for (let t = 0; t < 256; t++) sum += t * hist[t];
+
+    let sumB = 0;
+    let wB = 0;
+    let maxVar = 0;
+    let threshold = 128;
+
+    for (let t = 0; t < 256; t++) {
+      wB += hist[t];
+      if (wB === 0) continue;
+      const wF = totalPixels - wB;
+      if (wF === 0) break;
+
+      sumB += t * hist[t];
+      const mB = sumB / wB;
+      const mF = (sum - sumB) / wF;
+      const variance = wB * wF * (mB - mF) * (mB - mF);
+      if (variance > maxVar) {
+        maxVar = variance;
+        threshold = t;
+      }
+    }
+
+    for (let i = 0; i < totalPixels; i++) {
+      const val = processedGray[i] < threshold ? 0 : 255;
+      const idx = i * 4;
+      data[idx] = val;
+      data[idx + 1] = val;
+      data[idx + 2] = val;
+      data[idx + 3] = 255;
+    }
+  } else if (mode === 'adaptive') {
+    const blockSize = Math.max(15, Math.floor(Math.min(w, h) / 30) | 1);
+    const halfBlock = Math.floor(blockSize / 2);
+    const C = 7;
+
+    const integral = new Float64Array((w + 1) * (h + 1));
+    for (let y = 0; y < h; y++) {
+      let rowSum = 0;
+      for (let x = 0; x < w; x++) {
+        rowSum += processedGray[y * w + x];
+        integral[(y + 1) * (w + 1) + (x + 1)] = integral[y * (w + 1) + (x + 1)] + rowSum;
+      }
+    }
+
+    for (let y = 0; y < h; y++) {
+      const y1 = Math.max(0, y - halfBlock);
+      const y2 = Math.min(h, y + halfBlock + 1);
+      for (let x = 0; x < w; x++) {
+        const x1 = Math.max(0, x - halfBlock);
+        const x2 = Math.min(w, x + halfBlock + 1);
+        const count = (x2 - x1) * (y2 - y1);
+        const sum = integral[y2 * (w + 1) + x2] - integral[y1 * (w + 1) + x2] - integral[y2 * (w + 1) + x1] + integral[y1 * (w + 1) + x1];
+        const mean = sum / count;
+        const val = processedGray[y * w + x] < (mean - C) ? 0 : 255;
+        const idx = (y * w + x) * 4;
+        data[idx] = val;
+        data[idx + 1] = val;
+        data[idx + 2] = val;
+        data[idx + 3] = 255;
+      }
+    }
+  } else if (mode === 'contrast') {
+    for (let i = 0; i < totalPixels; i++) {
+      const val = processedGray[i];
+      const idx = i * 4;
+      data[idx] = val;
+      data[idx + 1] = val;
+      data[idx + 2] = val;
+      data[idx + 3] = 255;
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  return canvas;
+}
+
+// --- Upgraded High-Accuracy OCR Engine ---
+async function runOcrEngine() {
+  if (!currentPdfDoc || !currentRenderedViewport) {
+    showToast('Please upload or load a PDF first.', 'error');
+    return;
+  }
+
+  const s = store.getState();
+  const adv = s.advanced || DEFAULT_ADVANCED;
+  const pageNum = s.currentPage;
+  const vp = currentRenderedViewport;
+  const pdfCanvas = document.getElementById('pdfCanvas');
+  if (!pdfCanvas || !vp) return;
+
+  const cropArea = getEffectiveCrop(pageNum);
+  const useCrop = (adv.ocrScope === 'crop' || (adv.ocrScope === 'auto' && cropArea)) && cropArea;
+
+  let srcX = 0, srcY = 0, srcW = pdfCanvas.width, srcH = pdfCanvas.height;
+  if (useCrop) {
+    const [px1, py1] = vp.convertToViewportPoint(cropArea.x1, cropArea.y2);
+    const [px2, py2] = vp.convertToViewportPoint(cropArea.x2, cropArea.y1);
+    srcX = Math.max(0, Math.min(px1, px2));
+    srcY = Math.max(0, Math.min(py1, py2));
+    srcW = Math.max(10, Math.min(pdfCanvas.width - srcX, Math.abs(px2 - px1)));
+    srcH = Math.max(10, Math.min(pdfCanvas.height - srcY, Math.abs(py2 - py1)));
+  }
+
+  const upscale = adv.ocrUpscale || 2;
+  const ocrCanvas = document.createElement('canvas');
+  ocrCanvas.width = Math.round(srcW * upscale);
+  ocrCanvas.height = Math.round(srcH * upscale);
+  const ocrCtx = ocrCanvas.getContext('2d');
+  ocrCtx.imageSmoothingEnabled = true;
+  ocrCtx.imageSmoothingQuality = 'high';
+  ocrCtx.drawImage(pdfCanvas, srcX, srcY, srcW, srcH, 0, 0, ocrCanvas.width, ocrCanvas.height);
+
+  preprocessImage(ocrCanvas, {
+    mode: adv.ocrPreprocess || 'otsu',
+    invert: adv.ocrInvert || false,
+    denoise: adv.ocrDenoise !== false
+  });
+
+  const lang = adv.ocrLang || 'eng';
+  store.dispatch({
+    type: 'SET_OCR_PROGRESS',
+    payload: { pct: 0, text: `Initializing Tesseract OCR (${lang})...` }
+  });
+
+  const startTime = Date.now();
+  let worker = null;
+
+  try {
+    if (typeof Tesseract === 'undefined') throw new Error('Tesseract.js library not available.');
+
+    worker = await Tesseract.createWorker(lang, 1, {
+      logger: m => {
+        if (m.status === 'recognizing text') {
+          const pct = Math.round((m.progress || 0) * 100);
+          store.dispatch({
+            type: 'SET_OCR_PROGRESS',
+            payload: { pct, text: `Recognizing text (${lang})... ${pct}%` }
+          });
+        } else if (m.status) {
+          store.dispatch({
+            type: 'SET_OCR_PROGRESS',
+            payload: { pct: 0, text: `${m.status}...` }
+          });
+        }
+      }
+    });
+
+    const psm = adv.ocrPsm || '6';
+    const params = {
+      tessedit_pageseg_mode: psm,
+      preserve_interword_spaces: '1',
+      user_defined_dpi: '300'
+    };
+
+    if (adv.ocrWhitelistMode === 'numeric') {
+      params.tessedit_char_whitelist = '0123456789.,$-+/%()[]*#';
+    } else if (adv.ocrWhitelistMode === 'alphanumeric') {
+      params.tessedit_char_whitelist = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.,$-+/%()[]:;# ';
+    } else if (adv.ocrWhitelistMode === 'custom' && adv.ocrCustomWhitelist) {
+      params.tessedit_char_whitelist = adv.ocrCustomWhitelist;
+    }
+
+    await worker.setParameters(params);
+
+    const result = await worker.recognize(ocrCanvas);
+    await worker.terminate();
+    worker = null;
+
+    const minConf = adv.ocrMinConfidence ?? 30;
+    const ocrItems = [];
+    const wordBoxes = [];
+    let totalConf = 0;
+    let acceptedWords = 0;
+
+    result.data.words.forEach(w => {
+      const text = (w.text || '').trim();
+      if (!text) return;
+      const conf = typeof w.confidence === 'number' ? w.confidence : 100;
+      if (conf < minConf) return;
+
+      totalConf += conf;
+      acceptedWords++;
+
+      const origCanvasX0 = srcX + (w.bbox.x0 / upscale);
+      const origCanvasY0 = srcY + (w.bbox.y0 / upscale);
+      const origCanvasX1 = srcX + (w.bbox.x1 / upscale);
+      const origCanvasY1 = srcY + (w.bbox.y1 / upscale);
+
+      const [pdfX1, pdfY1] = vp.convertToPdfPoint(origCanvasX0, origCanvasY1);
+      const [pdfX2, pdfY2] = vp.convertToPdfPoint(origCanvasX1, origCanvasY0);
+
+      const itemX = Math.min(pdfX1, pdfX2);
+      const itemY = Math.min(pdfY1, pdfY2);
+      const itemW = Math.abs(pdfX2 - pdfX1);
+      const itemH = Math.abs(pdfY2 - pdfY1);
+
+      ocrItems.push({
+        str: text,
+        transform: [1, 0, 0, 1, itemX, itemY],
+        width: itemW,
+        height: itemH
+      });
+
+      wordBoxes.push({
+        text,
+        confidence: conf,
+        pdfRect: { x1: itemX, y1: itemY, x2: itemX + itemW, y2: itemY + itemH }
+      });
+    });
+
+    const elapsed = Math.round((Date.now() - startTime) / 100) / 10;
+    const avgConfidence = acceptedWords > 0 ? Math.round(totalConf / acceptedWords) : 0;
+
+    rawPageTextItems = ocrItems;
+    store.dispatch({
+      type: 'SET_OCR_RESULT',
+      payload: {
+        meta: {
+          wordCount: acceptedWords,
+          avgConfidence,
+          elapsed,
+          scope: useCrop ? 'Crop Area' : 'Full Page',
+          preprocess: adv.ocrPreprocess || 'otsu'
+        },
+        wordBoxes
+      }
+    });
+
+    showToast(`OCR Complete: ${acceptedWords} words (${avgConfidence}% avg conf) in ${elapsed}s`);
+    drawDebugOverlay();
+    runExtraction();
+  } catch (err) {
+    console.error('OCR Error:', err);
+    if (worker) {
+      try { await worker.terminate(); } catch (e) {}
+    }
+    showToast('OCR failed: ' + err.message, 'error');
+  } finally {
+    store.dispatch({ type: 'SET_OCR_PROGRESS', payload: null });
+  }
+}
+
+// --- Export Utilities ---
+function copyText(text, format) {
+  const input = document.createElement('textarea');
+  input.value = text;
+  document.body.appendChild(input);
+  input.select();
+  document.execCommand('copy');
+  document.body.removeChild(input);
+  showToast(`Copied data as ${format}!`);
+}
+
+function exportJson(data) {
+  copyText(JSON.stringify(data, null, 2), 'JSON');
+}
+
+function exportTsv(data) {
+  const tsv = data.map(r => r.map(c => (c || '').replace(/\t/g, ' ')).join('\t')).join('\n');
+  copyText(tsv, 'TSV (Ready for Excel/Sheets paste)');
+}
+
+function exportCsv(data, download = false, filename = 'table.csv') {
+  const csv = data.map(r => r.map(c => `"${(c || '').replace(/"/g, '""')}"`).join(',')).join('\n');
+  if (download) {
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Downloaded CSV file.');
+  } else {
+    copyText(csv, 'CSV');
+  }
+}
+
+function exportXlsx(data, filename = 'table.xlsx') {
+  if (typeof XLSX === 'undefined') {
+    showToast('SheetJS Excel library unavailable.', 'error');
+    return;
+  }
+  const ws = XLSX.utils.aoa_to_sheet(data);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Extracted Table');
+  XLSX.writeFile(wb, filename);
+  showToast('Downloaded Excel (.xlsx) workbook.');
+}
+
+// --- Canvas to PDF Helper (for images and raster documents) ---
+async function canvasToPdfBuffer(canvas, width = 612, height = 792) {
+  return new Promise((resolve) => {
+    canvas.toBlob(blob => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const jpegBytes = new Uint8Array(reader.result);
+        const header = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /XObject << /Im1 4 0 R >> >> /Contents 5 0 R >> endobj
+4 0 obj << /Type /XObject /Subtype /Image /Width ${canvas.width} /Height ${canvas.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>
+stream\n`;
+
+        const footer = `\nendstream
+endobj
+5 0 obj << /Length ${(`q ${width} 0 0 ${height} 0 0 cm /Im1 Do Q`).length} >>
+stream
+q ${width} 0 0 ${height} 0 0 cm /Im1 Do Q
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+500
+%%EOF`;
+
+        const enc = new TextEncoder();
+        const hBytes = enc.encode(header);
+        const fBytes = enc.encode(footer);
+
+        const total = new Uint8Array(hBytes.length + jpegBytes.length + fBytes.length);
+        total.set(hBytes, 0);
+        total.set(jpegBytes, hBytes.length);
+        total.set(fBytes, hBytes.length + jpegBytes.length);
+        resolve(total);
+      };
+      reader.readAsArrayBuffer(blob);
+    }, 'image/jpeg', 0.92);
+  });
+}
+
+// --- File Uploader Supporting Both PDF and Scanned Images ---
+async function handleUploadedFile(file) {
+  if (!file) return;
+  const lower = file.name.toLowerCase();
+  if (file.type === 'application/pdf' || lower.endsWith('.pdf')) {
+    const reader = new FileReader();
+    reader.onload = () => loadPDF(new Uint8Array(reader.result), file.name);
+    reader.readAsArrayBuffer(file);
+  } else if (file.type.startsWith('image/') || lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.webp')) {
+    store.dispatch({ type: 'SET_LOADING', payload: 'Loading scanned image...' });
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = async () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 612;
+        canvas.height = Math.round(612 * (img.height / img.width));
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const pdfBuffer = await canvasToPdfBuffer(canvas, canvas.width, canvas.height);
+        await loadPDF(pdfBuffer, file.name);
+        showToast('📷 Image loaded. Click 🔍 OCR to recognize table data!');
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  } else {
+    showToast('Please upload a PDF document or image file.', 'error');
+  }
+}
+
+// --- Demo Documents Suite (Actually Useful Business Scenarios!) ---
+
+// Demo 1: 📊 Lattice Mode - Vadodara Godown Inventory Summary with full grid borders
+function createLatticeDemoPdf() {
+  const stream = `
+    BT
+    /F1 12 Tf
+    1 0 0 1 40 750 Tm (AAACORP EXIM INDIA PVT. LTD.) Tj
+    /F1 9 Tf
+    1 0 0 1 40 735 Tm (FY 2025-26 - Vadodara Godown Inventory & Valuation Summary) Tj
+    ET
+    q
+    0.92 0.94 0.97 rg
+    40 695 522 25 re f
+    0.3 0.35 0.4 RG
+    0.5 w
+    40 420 522 300 re S
+    40 695 m 562 695 l S
+    40 670 m 562 670 l S
+    40 645 m 562 645 l S
+    40 620 m 562 620 l S
+    40 595 m 562 595 l S
+    40 570 m 562 570 l S
+    40 545 m 562 545 l S
+    40 520 m 562 520 l S
+    40 495 m 562 495 l S
+    40 470 m 562 470 l S
+    40 445 m 562 445 l S
+    240 420 m 240 720 l S
+    350 420 m 350 720 l S
+    440 420 m 440 720 l S
+    Q
+    BT
+    /F1 10 Tf
+    1 0 0 1 48 703 Tm (Particulars / Grade) Tj
+    1 0 0 1 248 703 Tm (Quantity) Tj
+    1 0 0 1 358 703 Tm (Rate USD) Tj
+    1 0 0 1 448 703 Tm (Total Value USD) Tj
+    /F1 9 Tf
+    1 0 0 1 48 678 Tm (HDPE Polymer Granules Grade A) Tj
+    1 0 0 1 248 678 Tm (33,650.00 KGS) Tj
+    1 0 0 1 358 678 Tm (39.37) Tj
+    1 0 0 1 448 678 Tm (1,324,853.08) Tj
+    1 0 0 1 48 653 Tm (LDPE Film Extrusion Compound) Tj
+    1 0 0 1 248 653 Tm (230,640.00 KGS) Tj
+    1 0 0 1 358 653 Tm (42.41) Tj
+    1 0 0 1 448 653 Tm (9,780,783.58) Tj
+    1 0 0 1 48 628 Tm (LLDPE Rotomoulding Resins) Tj
+    1 0 0 1 248 628 Tm (22,094.00 KGS) Tj
+    1 0 0 1 358 628 Tm (70.74) Tj
+    1 0 0 1 448 628 Tm (1,562,913.00) Tj
+    1 0 0 1 48 603 Tm (PP Homopolymer Injection Grade) Tj
+    1 0 0 1 248 603 Tm (116,650.00 KGS) Tj
+    1 0 0 1 358 603 Tm (46.20) Tj
+    1 0 0 1 448 603 Tm (5,389,230.00) Tj
+    1 0 0 1 48 578 Tm (Virgin PET Resin Chips) Tj
+    1 0 0 1 248 578 Tm (58,400.00 KGS) Tj
+    1 0 0 1 358 578 Tm (35.50) Tj
+    1 0 0 1 448 578 Tm (2,073,200.00) Tj
+    1 0 0 1 48 553 Tm (Color Master Batch Additive) Tj
+    1 0 0 1 248 553 Tm (1,250.00 KGS) Tj
+    1 0 0 1 358 553 Tm (85.00) Tj
+    1 0 0 1 448 553 Tm (106,250.00) Tj
+    1 0 0 1 48 528 Tm (Recycled Industrial Scrap Flakes) Tj
+    1 0 0 1 248 528 Tm (511,652.00 KGS) Tj
+    1 0 0 1 358 528 Tm (38.92) Tj
+    1 0 0 1 448 528 Tm (19,913,101.60) Tj
+    1 0 0 1 48 503 Tm (Engineering Polycarbonate PC-110) Tj
+    1 0 0 1 248 503 Tm (14,506.00 KGS) Tj
+    1 0 0 1 358 503 Tm (47.38) Tj
+    1 0 0 1 448 503 Tm (687,358.13) Tj
+    1 0 0 1 48 478 Tm (Subtotal Warehouse Holdings) Tj
+    1 0 0 1 248 478 Tm (988,792.00 KGS) Tj
+    1 0 0 1 358 478 Tm (-) Tj
+    1 0 0 1 448 478 Tm (40,837,689.39) Tj
+    1 0 0 1 48 451 Tm (Grand Total Valuation) Tj
+    1 0 0 1 248 451 Tm (988,792.00 KGS) Tj
+    1 0 0 1 358 451 Tm (-) Tj
+    1 0 0 1 448 451 Tm (40,837,689.39) Tj
+    ET
+  `;
+  const clean = stream.trim();
+  const pdf = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+5 0 obj << /Length ${clean.length} >>
+stream
+${clean}
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+500
+%%EOF`;
+  return new TextEncoder().encode(pdf);
+}
+
+// Demo 2: 🌊 Stream Mode - Borderless Quarterly Financial Statement with whitespace gutters
+function createStreamDemoPdf() {
+  const stream = `
+    BT
+    /F1 12 Tf
+    1 0 0 1 45 745 Tm (APEX DIGITAL SYSTEMS INC.) Tj
+    /F1 9 Tf
+    1 0 0 1 45 730 Tm (Consolidated Statement of Operations - FY 2025 (in Thousands USD)) Tj
+    ET
+    q
+    0.4 0.45 0.5 RG
+    0.75 w
+    45 715 m 565 715 l S
+    45 690 m 565 690 l S
+    45 422 m 565 422 l S
+    45 419 m 565 419 l S
+    Q
+    BT
+    /F1 9 Tf
+    1 0 0 1 45 700 Tm (Financial Line Item) Tj
+    1 0 0 1 240 700 Tm (Q1-2025) Tj
+    1 0 0 1 305 700 Tm (Q2-2025) Tj
+    1 0 0 1 370 700 Tm (Q3-2025) Tj
+    1 0 0 1 435 700 Tm (Q4-2025) Tj
+    1 0 0 1 505 700 Tm (FY-2025) Tj
+    /F1 8.5 Tf
+    1 0 0 1 45 672 Tm (Cloud Software Subscriptions) Tj
+    1 0 0 1 240 672 Tm (42,510) Tj
+    1 0 0 1 305 672 Tm (46,280) Tj
+    1 0 0 1 370 672 Tm (51,120) Tj
+    1 0 0 1 435 672 Tm (58,440) Tj
+    1 0 0 1 505 672 Tm (198,350) Tj
+    1 0 0 1 45 647 Tm (Enterprise Licenses) Tj
+    1 0 0 1 240 647 Tm (18,340) Tj
+    1 0 0 1 305 647 Tm (17,900) Tj
+    1 0 0 1 370 647 Tm (19,450) Tj
+    1 0 0 1 435 647 Tm (22,100) Tj
+    1 0 0 1 505 647 Tm (77,790) Tj
+    1 0 0 1 45 622 Tm (Professional Consulting) Tj
+    1 0 0 1 240 622 Tm (6,850) Tj
+    1 0 0 1 305 622 Tm (7,120) Tj
+    1 0 0 1 370 622 Tm (7,400) Tj
+    1 0 0 1 435 622 Tm (8,250) Tj
+    1 0 0 1 505 622 Tm (29,620) Tj
+    1 0 0 1 45 597 Tm (Total Net Revenues) Tj
+    1 0 0 1 240 597 Tm (67,700) Tj
+    1 0 0 1 305 597 Tm (71,300) Tj
+    1 0 0 1 370 597 Tm (77,970) Tj
+    1 0 0 1 435 597 Tm (88,790) Tj
+    1 0 0 1 505 597 Tm (305,760) Tj
+    1 0 0 1 45 572 Tm (Cost of Revenues) Tj
+    1 0 0 1 240 572 Tm (-18,400) Tj
+    1 0 0 1 305 572 Tm (-19,150) Tj
+    1 0 0 1 370 572 Tm (-20,500) Tj
+    1 0 0 1 435 572 Tm (-22,800) Tj
+    1 0 0 1 505 572 Tm (-80,850) Tj
+    1 0 0 1 45 547 Tm (Gross Margin Profit) Tj
+    1 0 0 1 240 547 Tm (49,300) Tj
+    1 0 0 1 305 547 Tm (52,150) Tj
+    1 0 0 1 370 547 Tm (57,470) Tj
+    1 0 0 1 435 547 Tm (65,990) Tj
+    1 0 0 1 505 547 Tm (224,910) Tj
+    1 0 0 1 45 522 Tm (Research & Development) Tj
+    1 0 0 1 240 522 Tm (-14,200) Tj
+    1 0 0 1 305 522 Tm (-14,900) Tj
+    1 0 0 1 370 522 Tm (-15,600) Tj
+    1 0 0 1 435 522 Tm (-16,800) Tj
+    1 0 0 1 505 522 Tm (-61,500) Tj
+    1 0 0 1 45 497 Tm (Sales & Marketing) Tj
+    1 0 0 1 240 497 Tm (-19,500) Tj
+    1 0 0 1 305 497 Tm (-20,400) Tj
+    1 0 0 1 370 497 Tm (-21,800) Tj
+    1 0 0 1 435 497 Tm (-23,900) Tj
+    1 0 0 1 505 497 Tm (-85,600) Tj
+    1 0 0 1 45 472 Tm (Operating Income EBIT) Tj
+    1 0 0 1 240 472 Tm (9,500) Tj
+    1 0 0 1 305 472 Tm (10,550) Tj
+    1 0 0 1 370 472 Tm (13,520) Tj
+    1 0 0 1 435 472 Tm (18,190) Tj
+    1 0 0 1 505 472 Tm (51,760) Tj
+    1 0 0 1 45 447 Tm (Consolidated Net Income) Tj
+    1 0 0 1 240 447 Tm (7,410) Tj
+    1 0 0 1 305 447 Tm (8,230) Tj
+    1 0 0 1 370 447 Tm (10,550) Tj
+    1 0 0 1 435 447 Tm (14,190) Tj
+    1 0 0 1 505 447 Tm (40,380) Tj
+    ET
+  `;
+  const clean = stream.trim();
+  const pdf = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+5 0 obj << /Length ${clean.length} >>
+stream
+${clean}
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+500
+%%EOF`;
+  return new TextEncoder().encode(pdf);
+}
+
+// Demo 3: 📑 Multi-Page Logistics Manifest (2 Pages - perfect for testing cuts & multi-page extraction!)
+function createMultiPageDemoPdf() {
+  const p1Stream = `
+    BT
+    /F1 12 Tf
+    1 0 0 1 45 745 Tm (GLOBAL CARGO EXPRESS - OCEAN MANIFEST) Tj
+    /F1 9 Tf
+    1 0 0 1 45 730 Tm (Voyage Ref: GC-2026-04 | Page 1 of 2 (Items 1 - 8)) Tj
+    ET
+    q
+    0.92 0.94 0.97 rg
+    45 695 520 22 re f
+    0.4 0.45 0.5 RG
+    0.5 w
+    45 450 520 267 re S
+    45 695 m 565 695 l S
+    45 665 m 565 665 l S
+    45 635 m 565 635 l S
+    45 605 m 565 605 l S
+    45 575 m 565 575 l S
+    45 545 m 565 545 l S
+    45 515 m 565 515 l S
+    45 485 m 565 485 l S
+    155 450 m 155 717 l S
+    260 450 m 260 717 l S
+    390 450 m 390 717 l S
+    470 450 m 470 717 l S
+    Q
+    BT
+    /F1 9.5 Tf
+    1 0 0 1 52 702 Tm (Container ID) Tj
+    1 0 0 1 162 702 Tm (Bill of Lading) Tj
+    1 0 0 1 268 702 Tm (Commodity Description) Tj
+    1 0 0 1 398 702 Tm (Weight MT) Tj
+    1 0 0 1 478 702 Tm (Destination) Tj
+    /F1 8.5 Tf
+    1 0 0 1 52 672 Tm (MSCU-740192) Tj 1 0 0 1 162 672 Tm (BL-80121) Tj 1 0 0 1 268 672 Tm (Auto Engine Parts) Tj 1 0 0 1 398 672 Tm (24.50) Tj 1 0 0 1 478 672 Tm (Rotterdam) Tj
+    1 0 0 1 52 642 Tm (CMAU-209418) Tj 1 0 0 1 162 642 Tm (BL-80122) Tj 1 0 0 1 268 642 Tm (Precision Ball Bearings) Tj 1 0 0 1 398 642 Tm (18.20) Tj 1 0 0 1 478 642 Tm (Hamburg) Tj
+    1 0 0 1 52 612 Tm (HLCU-938201) Tj 1 0 0 1 162 612 Tm (BL-80123) Tj 1 0 0 1 268 612 Tm (Solar PV Modules) Tj 1 0 0 1 398 612 Tm (26.80) Tj 1 0 0 1 478 612 Tm (Antwerp) Tj
+    1 0 0 1 52 582 Tm (EGLV-410924) Tj 1 0 0 1 162 582 Tm (BL-80124) Tj 1 0 0 1 268 582 Tm (Industrial Valves) Tj 1 0 0 1 398 582 Tm (15.40) Tj 1 0 0 1 478 582 Tm (Le Havre) Tj
+    1 0 0 1 52 552 Tm (ONEU-849102) Tj 1 0 0 1 162 552 Tm (BL-80125) Tj 1 0 0 1 268 552 Tm (Copper Cathodes) Tj 1 0 0 1 398 552 Tm (28.10) Tj 1 0 0 1 478 552 Tm (Genoa) Tj
+    1 0 0 1 52 522 Tm (COSU-628419) Tj 1 0 0 1 162 522 Tm (BL-80126) Tj 1 0 0 1 268 522 Tm (Polymer Resins) Tj 1 0 0 1 398 522 Tm (22.00) Tj 1 0 0 1 478 522 Tm (Valencia) Tj
+    1 0 0 1 52 492 Tm (SUDU-518290) Tj 1 0 0 1 162 492 Tm (BL-80127) Tj 1 0 0 1 268 492 Tm (Alloy Steel Bars) Tj 1 0 0 1 398 492 Tm (29.50) Tj 1 0 0 1 478 492 Tm (Felixstowe) Tj
+    1 0 0 1 52 462 Tm (YMLU-394012) Tj 1 0 0 1 162 462 Tm (BL-80128) Tj 1 0 0 1 268 462 Tm (Electric Motors) Tj 1 0 0 1 398 462 Tm (17.30) Tj 1 0 0 1 478 462 Tm (Bremen) Tj
+    1 0 0 1 45 425 Tm ([Continued on Page 2...]) Tj
+    ET
+  `.trim();
+
+  const p2Stream = `
+    BT
+    /F1 12 Tf
+    1 0 0 1 45 745 Tm (GLOBAL CARGO EXPRESS - OCEAN MANIFEST) Tj
+    /F1 9 Tf
+    1 0 0 1 45 730 Tm (Voyage Ref: GC-2026-04 | Page 2 of 2 (Items 9 - 16 & Totals)) Tj
+    ET
+    q
+    0.92 0.94 0.97 rg
+    45 695 520 22 re f
+    0.4 0.45 0.5 RG
+    0.5 w
+    45 390 520 327 re S
+    45 695 m 565 695 l S
+    45 665 m 565 665 l S
+    45 635 m 565 635 l S
+    45 605 m 565 605 l S
+    45 575 m 565 575 l S
+    45 545 m 565 545 l S
+    45 515 m 565 515 l S
+    45 485 m 565 485 l S
+    45 455 m 565 455 l S
+    45 425 m 565 425 l S
+    155 390 m 155 717 l S
+    260 390 m 260 717 l S
+    390 390 m 390 717 l S
+    470 390 m 470 717 l S
+    Q
+    BT
+    /F1 9.5 Tf
+    1 0 0 1 52 702 Tm (Container ID) Tj
+    1 0 0 1 162 702 Tm (Bill of Lading) Tj
+    1 0 0 1 268 702 Tm (Commodity Description) Tj
+    1 0 0 1 398 702 Tm (Weight MT) Tj
+    1 0 0 1 478 702 Tm (Destination) Tj
+    /F1 8.5 Tf
+    1 0 0 1 52 672 Tm (MSCU-819203) Tj 1 0 0 1 162 672 Tm (BL-80129) Tj 1 0 0 1 268 672 Tm (Hydraulic Cylinders) Tj 1 0 0 1 398 672 Tm (21.40) Tj 1 0 0 1 478 672 Tm (Rotterdam) Tj
+    1 0 0 1 52 642 Tm (CMAU-310928) Tj 1 0 0 1 162 642 Tm (BL-80130) Tj 1 0 0 1 268 642 Tm (Industrial Pumps) Tj 1 0 0 1 398 642 Tm (16.90) Tj 1 0 0 1 478 642 Tm (Hamburg) Tj
+    1 0 0 1 52 612 Tm (HLCU-429105) Tj 1 0 0 1 162 612 Tm (BL-80131) Tj 1 0 0 1 268 612 Tm (Ceramic Insulators) Tj 1 0 0 1 398 612 Tm (23.80) Tj 1 0 0 1 478 612 Tm (Antwerp) Tj
+    1 0 0 1 52 582 Tm (EGLV-908124) Tj 1 0 0 1 162 582 Tm (BL-80132) Tj 1 0 0 1 268 582 Tm (Textile Machinery) Tj 1 0 0 1 398 582 Tm (19.20) Tj 1 0 0 1 478 582 Tm (Le Havre) Tj
+    1 0 0 1 52 552 Tm (ONEU-230918) Tj 1 0 0 1 162 552 Tm (BL-80133) Tj 1 0 0 1 268 552 Tm (Chemical Additives) Tj 1 0 0 1 398 552 Tm (25.10) Tj 1 0 0 1 478 552 Tm (Genoa) Tj
+    1 0 0 1 52 522 Tm (COSU-748192) Tj 1 0 0 1 162 522 Tm (BL-80134) Tj 1 0 0 1 268 522 Tm (Rubber Compounds) Tj 1 0 0 1 398 522 Tm (20.50) Tj 1 0 0 1 478 522 Tm (Valencia) Tj
+    1 0 0 1 52 492 Tm (SUDU-629104) Tj 1 0 0 1 162 492 Tm (BL-80135) Tj 1 0 0 1 268 492 Tm (Granite Slabs) Tj 1 0 0 1 398 492 Tm (31.20) Tj 1 0 0 1 478 492 Tm (Felixstowe) Tj
+    1 0 0 1 52 462 Tm (YMLU-581903) Tj 1 0 0 1 162 462 Tm (BL-80136) Tj 1 0 0 1 268 462 Tm (Transformer Cores) Tj 1 0 0 1 398 462 Tm (18.70) Tj 1 0 0 1 478 462 Tm (Bremen) Tj
+    1 0 0 1 52 432 Tm (Subtotal Page 2) Tj 1 0 0 1 162 432 Tm (-) Tj 1 0 0 1 268 432 Tm (8 Containers) Tj 1 0 0 1 398 432 Tm (176.80) Tj 1 0 0 1 478 432 Tm (European Ports) Tj
+    1 0 0 1 52 402 Tm (Grand Total Manifest) Tj 1 0 0 1 162 402 Tm (-) Tj 1 0 0 1 268 402 Tm (16 Containers) Tj 1 0 0 1 398 402 Tm (358.50) Tj 1 0 0 1 478 402 Tm (All Destinations) Tj
+    ET
+  `.trim();
+
+  const pdf = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 6 0 R >> endobj
+4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 7 0 R >> endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+6 0 obj << /Length ${p1Stream.length} >>
+stream
+${p1Stream}
+endstream
+endobj
+7 0 obj << /Length ${p2Stream.length} >>
+stream
+${p2Stream}
+endstream
+endobj
+xref
+0 8
+0000000000 65535 f
+trailer << /Size 8 /Root 1 0 R >>
+startxref
+500
+%%EOF`;
+  return new TextEncoder().encode(pdf);
+}
+
+// Demo 4: 📷 Scanned Store Receipt (Pure Image Bitmap with NO text layer - perfect for testing OCR!)
+async function createScannedOcrDemoPdf() {
+  const c = document.createElement('canvas');
+  c.width = 612;
+  c.height = 792;
+  const ctx = c.getContext('2d');
+
+  const bgGrad = ctx.createLinearGradient(0, 0, 612, 792);
+  bgGrad.addColorStop(0, '#f9f7f1');
+  bgGrad.addColorStop(0.5, '#f5f1e8');
+  bgGrad.addColorStop(1, '#f2ece0');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, 612, 792);
+
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.03)';
+  ctx.fillRect(0, 0, 15, 792);
+  ctx.fillRect(597, 0, 15, 792);
+  ctx.fillRect(0, 0, 612, 12);
+  ctx.fillRect(0, 780, 612, 12);
+
+  ctx.fillStyle = '#1e293b';
+  ctx.font = 'bold 15px -apple-system, sans-serif';
+  ctx.fillText('METRO INDUSTRIAL SUPPLY & HARDWARE', 45, 60);
+
+  ctx.font = '11px -apple-system, sans-serif';
+  ctx.fillStyle = '#475569';
+  ctx.fillText('COMMERCIAL TAX INVOICE / DELIVERY RECEIPT', 45, 80);
+  ctx.fillText('Invoice #: INV-2026-9041   |   Date: 19-Nov-2026   |   Terms: Net 30 Days', 45, 100);
+  ctx.fillText('Billed To: Titan Heavy Infrastructure Ltd, Plant Unit 4', 45, 118);
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(45, 140, 522, 28);
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.2;
+  ctx.strokeRect(45, 140, 522, 240);
+
+  const colX = [45, 135, 335, 395, 475, 567];
+  for (let i = 1; i < colX.length - 1; i++) {
+    ctx.beginPath();
+    ctx.moveTo(colX[i], 140);
+    ctx.lineTo(colX[i], 380);
+    ctx.stroke();
+  }
+
+  ctx.font = 'bold 10px -apple-system, sans-serif';
+  ctx.fillStyle = '#0f172a';
+  ctx.fillText('ITEM CODE', 52, 158);
+  ctx.fillText('DESCRIPTION', 142, 158);
+  ctx.fillText('QTY', 348, 158);
+  ctx.fillText('RATE USD', 405, 158);
+  ctx.fillText('AMOUNT USD', 485, 158);
+
+  const items = [
+    ['ITM-401', 'High-Tensile Steel Hex Bolts M12', '15', '24.50', '367.50'],
+    ['ITM-512', 'Hydraulic Hose Assembly 1/2in 10m', '4', '85.00', '340.00'],
+    ['ITM-620', 'Industrial Safety Goggles UV400', '50', '6.20', '310.00'],
+    ['ITM-735', 'Pneumatic Impact Wrench 1/2in', '2', '145.00', '290.00'],
+    ['ITM-844', 'Heavy-Duty Grease Cartridge 400g', '30', '7.80', '234.00'],
+    ['ITM-956', 'Synthetic Air Compressor Oil 5L', '6', '38.00', '228.00'],
+    ['ITM-990', 'Polyurethane Gasket Sheet 3mm', '8', '21.50', '172.00']
+  ];
+
+  ctx.font = '10px monospace';
+  ctx.fillStyle = '#1e293b';
+  let rowY = 168;
+
+  items.forEach((row) => {
+    rowY += 28;
+    ctx.beginPath();
+    ctx.moveTo(45, rowY - 14);
+    ctx.lineTo(567, rowY - 14);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.stroke();
+
+    ctx.fillText(row[0], 52, rowY);
+    ctx.fillText(row[1], 142, rowY);
+    ctx.fillText(row[2], 350, rowY);
+    ctx.fillText(row[3], 410, rowY);
+    ctx.fillText(row[4], 488, rowY);
+  });
+
+  ctx.font = 'bold 11px -apple-system, sans-serif';
+  ctx.fillStyle = '#0f172a';
+  ctx.fillText('Subtotal:', 395, 410);
+  ctx.fillText('$1,941.50', 485, 410);
+
+  ctx.font = '10px -apple-system, sans-serif';
+  ctx.fillStyle = '#475569';
+  ctx.fillText('Sales Tax (7.5%):', 395, 428);
+  ctx.fillText('$145.61', 485, 428);
+
+  ctx.font = 'bold 12px -apple-system, sans-serif';
+  ctx.fillStyle = '#0f172a';
+  ctx.fillText('TOTAL DUE:', 395, 452);
+  ctx.fillText('$2,087.11', 485, 452);
+
+  const imgData = ctx.getImageData(0, 0, 612, 792);
+  const px = imgData.data;
+  for (let i = 0; i < px.length; i += 40) {
+    const noise = (Math.random() - 0.5) * 8;
+    px[i] += noise;
+    px[i + 1] += noise;
+    px[i + 2] += noise;
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  return await canvasToPdfBuffer(c, 612, 792);
+}
+
+// Unified Demo Loader
+async function loadDemo(type = 'lattice') {
+  try {
+    if (type === 'lattice') {
+      await loadPDF(createLatticeDemoPdf(), 'Demo_Godown_Lattice.pdf');
+      store.dispatch({ type: 'SET_MODE', payload: 'lattice' });
+      showToast('Loaded Sample 1: Bordered Grid Table (Lattice Mode)');
+    } else if (type === 'stream') {
+      await loadPDF(createStreamDemoPdf(), 'Demo_Operating_Statement_Stream.pdf');
+      store.dispatch({ type: 'SET_MODE', payload: 'stream' });
+      showToast('Loaded Sample 2: Borderless Financial Report (Stream Mode)');
+    } else if (type === 'multipage') {
+      await loadPDF(createMultiPageDemoPdf(), 'Demo_Ocean_Manifest_2Pages.pdf');
+      store.dispatch({ type: 'SET_MODE', payload: 'stream' });
+      showToast('Loaded Sample 3: Multi-Page Manifest (2 Pages - Test Cuts & Merge!)');
+    } else if (type === 'ocr') {
+      const pdfBuffer = await createScannedOcrDemoPdf();
+      await loadPDF(pdfBuffer, 'Demo_Scanned_Receipt_OCR.pdf');
+      store.dispatch({ type: 'SET_MODE', payload: 'stream' });
+      showToast('📷 Scanned image loaded (no digital text). Click 🔍 OCR to recognize table!');
+    }
+  } catch (err) {
+    console.error('Demo loading error:', err);
+    showToast('Error loading demo: ' + err.message, 'error');
+  }
+}
+
+// --- Lit-HTML Components ---
+
+// --- Libadwaita Lit-HTML Components ---
+
+const Toolbar = (state, dispatch) => html`
+  ${adwCard(html`
+    <div class="tabula-toolbar">
+      <div class="toolbar-left">
+        <label class="btn btn-primary btn-sm cursor-pointer">
+          <span>📂 Open PDF / Image</span>
+          <input
+            type="file"
+            accept="application/pdf,image/png,image/jpeg,image/webp"
+            style="display: none;"
+            @change=${(e) => {
+              const file = e.target.files[0];
+              if (file) handleUploadedFile(file);
+            }}
+          />
+        </label>
+        <span class="file-pill" title="${state.fileName}">${state.fileName}</span>
+
+        <div class="toolbar-divider"></div>
+
+        ${adwSegmentedControl([
+          {
+            label: "Lattice (Grid)",
+            active: state.mode === "lattice",
+            onClick: () => {
+              dispatch({ type: "SET_MODE", payload: "lattice", user: true });
+              runExtraction();
+            },
+          },
+          {
+            label: "Stream (Space)",
+            active: state.mode === "stream",
+            onClick: () => {
+              dispatch({ type: "SET_MODE", payload: "stream", user: true });
+              runExtraction();
+            },
+          },
+        ], "240px")}
+
+        ${adwSegmentedControl([
+          {
+            label: "Current Page",
+            active: state.scope === "page",
+            onClick: () => {
+              dispatch({ type: "SET_SCOPE", payload: "page" });
+              runExtraction();
+            },
+          },
+          {
+            label: "Full Doc",
+            active: state.scope === "file",
+            onClick: () => {
+              dispatch({ type: "SET_SCOPE", payload: "file" });
+              runExtraction();
+            },
+          },
+        ], "210px")}
+      </div>
+
+      <div class="toolbar-right">
+        <button
+          class="btn btn-secondary btn-sm"
+          title="Choose Sample Business Document"
+          @click=${() => dispatch({ type: "OPEN_MODAL", payload: "demos" })}
+        >
+          ⚡ Demos
+        </button>
+        <button
+          class="btn btn-secondary btn-sm"
+          title="Advanced Extraction & OCR Tuning"
+          @click=${() => dispatch({ type: "OPEN_MODAL", payload: "advanced" })}
+        >
+          ⚙️ Advanced
+        </button>
+        <button
+          class="btn btn-flat btn-sm"
+          title="Features & Help"
+          @click=${() => dispatch({ type: "OPEN_MODAL", payload: "info" })}
+        >
+          ℹ️ Help
+        </button>
+        <button
+          class="btn btn-success btn-sm"
+          @click=${() => runExtraction()}
+        >
+          Extract Table
+        </button>
+      </div>
+    </div>
+  `)}
+`;
+
+const UtilityPane = (state, dispatch) => html`
+  <div class="space-y-4">
+    ${adwGroup("Extraction Mode", adwCard(html`
+      ${adwRow(
+        "Algorithm",
+        state.mode === "lattice" ? "Vector grid lines" : "Whitespace gutters",
+        adwSegmentedControl([
+          {
+            label: "Lattice",
+            active: state.mode === "lattice",
+            onClick: () => {
+              dispatch({ type: "SET_MODE", payload: "lattice", user: true });
+              runExtraction();
+            },
+          },
+          {
+            label: "Stream",
+            active: state.mode === "stream",
+            onClick: () => {
+              dispatch({ type: "SET_MODE", payload: "stream", user: true });
+              runExtraction();
+            },
+          },
+        ], "140px")
+      )}
+      ${adwRow(
+        "Scope",
+        state.scope === "page" ? `Page ${state.currentPage} only` : `All ${state.numPages} pages`,
+        adwSegmentedControl([
+          {
+            label: "Page",
+            active: state.scope === "page",
+            onClick: () => {
+              dispatch({ type: "SET_SCOPE", payload: "page" });
+              runExtraction();
+            },
+          },
+          {
+            label: "All",
+            active: state.scope === "file",
+            onClick: () => {
+              dispatch({ type: "SET_SCOPE", payload: "file" });
+              runExtraction();
+            },
+          },
+        ], "120px")
+      )}
+      ${adwRow(
+        "Prune Empty Cols",
+        "Remove blank columns",
+        html`
+          <input
+            type="checkbox"
+            class="nd-switch"
+            .checked=${state.pruneEmptyCols}
+            @change=${(e) => {
+              dispatch({ type: "SET_PRUNE_COLS", payload: e.target.checked });
+              runExtraction();
+            }}
+          />
+        `
+      )}
+      ${adwRow(
+        "Debug Bounds",
+        "Show boxes & cut lines",
+        html`
+          <input
+            type="checkbox"
+            class="nd-switch"
+            .checked=${state.showBounds}
+            @change=${(e) => {
+              dispatch({ type: "SET_SHOW_BOUNDS", payload: e.target.checked });
+              drawDebugOverlay();
+            }}
+          />
+        `
+      )}
+      ${state.mode === "stream" ? adwRow(
+        "Y-Gap Tolerance",
+        "Row clustering (pt)",
+        html`
+          <input
+            type="number"
+            min="1"
+            max="15"
+            .value=${state.yTolerance}
+            style="width: 64px; text-align: center; padding: 4px 6px;"
+            @change=${(e) => {
+              dispatch({ type: "SET_Y_TOLERANCE", payload: parseFloat(e.target.value) || 6 });
+              runExtraction();
+            }}
+          />
+        `
+      ) : ""}
+    `))}
+
+    ${adwGroup("Tuning & Samples", adwCard(html`
+      ${adwRow(
+        "Advanced Settings",
+        "Lattice, Stream & OCR",
+        html`
+          <button
+            class="btn btn-secondary btn-sm"
+            @click=${() => dispatch({ type: "OPEN_MODAL", payload: "advanced" })}
+          >
+            Configure
+          </button>
+        `
+      )}
+      ${adwRow(
+        "Manual ROI Bounds",
+        `Page ${state.currentPage} coordinates`,
+        html`
+          <button
+            class="btn btn-secondary btn-sm"
+            @click=${() => dispatch({ type: "OPEN_MODAL", payload: "manualBounds" })}
+          >
+            Edit
+          </button>
+        `
+      )}
+      ${adwRow(
+        "Sample Documents",
+        "Test Lattice, Stream & OCR",
+        html`
+          <button
+            class="btn btn-secondary btn-sm"
+            @click=${() => dispatch({ type: "OPEN_MODAL", payload: "demos" })}
+          >
+            Browse
+          </button>
+        `
+      )}
+      ${adwRow(
+        "About Tabula",
+        "Features & shortcuts",
+        html`
+          <button
+            class="btn btn-flat btn-sm"
+            @click=${() => dispatch({ type: "OPEN_MODAL", payload: "info" })}
+          >
+            Info
+          </button>
+        `
+      )}
+    `))}
+  </div>
+`;
+
+const OcrBanner = (progress) => {
+  if (!progress) return "";
+  return html`
+    <div class="ocr-banner">
+      <div class="flex justify-between font-semibold">
+        <span>🔍 ${progress.text}</span>
+        <span>${progress.pct}%</span>
+      </div>
+      <div class="ocr-bar-bg">
+        <div class="ocr-bar-fill" style="width: ${progress.pct}%;"></div>
+      </div>
+    </div>
+  `;
+};
+
+const DocumentViewport = (state, dispatch) => {
+  const pageOptions = [];
+  for (let i = 1; i <= state.numPages; i++) {
+    pageOptions.push(i);
+  }
+
+  const isPageOverridden = !!pageOverrideFlags[state.currentPage];
+  const hasGlobalTemplate = !!(globalColumnDividers || globalCropArea);
+
+  return adwCard(html`
+    <div class="panel-card">
+      <div class="card-panel-header">
+        <div class="panel-title">
+          <span>📄 Document Viewport</span>
+          ${state.ocrActive ? html`<span class="value-badge value-badge-warn">OCR</span>` : ""}
+          ${isPageOverridden ? html`
+            <span class="value-badge value-badge-warn" title="This page has customized column cuts or crop box differing from template">Page Override</span>
+          ` : (hasGlobalTemplate ? html`
+            <span class="value-badge value-badge-success" title="Using template applied to all pages">All-Pages Template</span>
+          ` : "")}
+        </div>
+
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <div class="flex items-center gap-1 text-xs">
+            <span style="color: var(--text-muted);">Page:</span>
+            <select
+              style="padding: 3px 8px; font-size: 0.78rem;"
+              .value=${state.currentPage}
+              @change=${(e) => {
+                const p = parseInt(e.target.value, 10);
+                dispatch({ type: "SET_PAGE", payload: p });
+                renderPage(p);
+              }}
+            >
+              ${pageOptions.map(p => html`<option value="${p}" ?selected=${p === state.currentPage}>${p} / ${state.numPages}</option>`)}
+            </select>
+          </div>
+
+          <div class="segmented-control" style="width: auto;">
+            <button
+              class="segmented-button"
+              style="padding: 3px 8px; font-size: 0.78rem;"
+              title="Zoom Out"
+              @click=${() => {
+                const next = Math.max(0.5, state.scale - 0.15);
+                dispatch({ type: "SET_SCALE", payload: next });
+                renderPage(state.currentPage);
+              }}
+            >-</button>
+            <span style="padding: 3px 6px; font-size: 0.75rem; color: var(--text-muted); display: inline-flex; align-items: center;">
+              ${Math.round(state.scale * 100)}%
+            </span>
+            <button
+              class="segmented-button"
+              style="padding: 3px 8px; font-size: 0.78rem;"
+              title="Zoom In"
+              @click=${() => {
+                const next = Math.min(2.5, state.scale + 0.15);
+                dispatch({ type: "SET_SCALE", payload: next });
+                renderPage(state.currentPage);
+              }}
+            >+</button>
+          </div>
+
+          <button
+            class="btn btn-secondary btn-sm"
+            title="Auto-detect table bounding box on this page"
+            @click=${() => {
+              pageCropAreas[state.currentPage] = autoDetectTableArea(rawPageTextItems);
+              updateCropBoxVisual();
+              runExtraction();
+            }}
+          >
+            Auto Crop
+          </button>
+          <button
+            class="btn btn-sm ${state.isEditCutsMode ? "btn-warning" : "btn-secondary"}"
+            title="Click on table to add a vertical divider, drag to move, right-click/double-click to delete"
+            @click=${() => {
+              const next = !state.isEditCutsMode;
+              dispatch({ type: "SET_EDIT_CUTS", payload: next });
+              if (next) showToast("Edit Cuts ON: Click anywhere on table to add a vertical line divider.");
+              drawDebugOverlay();
+            }}
+          >
+            ✂️ Cuts
+          </button>
+
+          <button
+            class="btn btn-sm ${hasGlobalTemplate ? "btn-primary" : "btn-secondary"}"
+            title="Apply this page's column cuts & table crop to ALL pages in document"
+            @click=${applyCurrentAsGlobal}
+          >
+            📋 Apply All
+          </button>
+
+          ${isPageOverridden ? html`
+            <button
+              class="btn btn-flat btn-sm"
+              title="Revert this page back to the all-pages template"
+              @click=${resetCurrentPageToGlobal}
+            >
+              ↩ Revert
+            </button>
+          ` : ""}
+
+          <button
+            class="btn btn-sm ${state.ocrActive ? "btn-primary" : "btn-secondary"}"
+            title="${state.ocrActive ? "Re-run OCR text recognition" : "OCR Fallback for scanned pages"}"
+            @click=${() => runOcrEngine()}
+          >
+            🔍 ${state.ocrActive ? "Re-OCR" : "OCR"}
+          </button>
+          ${state.ocrActive ? html`
+            <button
+              class="btn btn-flat btn-sm"
+              title="Clear OCR data and revert to native PDF text"
+              @click=${() => {
+                rawPageTextItems = null;
+                dispatch({ type: "CLEAR_OCR" });
+                showToast("Reverted to native PDF text layer.");
+                renderPage(state.currentPage);
+              }}
+            >
+              ✖ Clear OCR
+            </button>
+          ` : ""}
+
+          <button
+            class="btn btn-secondary btn-sm"
+            title="Set exact PDF coordinates"
+            @click=${() => dispatch({ type: "OPEN_MODAL", payload: "manualBounds" })}
+          >
+            Bounds
+          </button>
+          <button
+            class="btn btn-flat btn-sm"
+            title="Clear table area on this page"
+            @click=${() => {
+              delete pageCropAreas[state.currentPage];
+              updateCropBoxVisual();
+              runExtraction();
+            }}
+          >
+            Reset
+          </button>
+        </div>
+      </div>
+
+      ${state.ocrResultMeta ? html`
+        <div class="px-3 py-1.5 bg-emerald-50 border-b border-[var(--adw-card-border)] text-xs flex items-center justify-between gap-2">
+          <span class="ocr-active-pill">
+            <span>●</span> OCR Active: ${state.ocrResultMeta.wordCount} words (${state.ocrResultMeta.avgConfidence}% avg conf) · ${state.ocrResultMeta.elapsed}s · ${state.ocrResultMeta.preprocess}
+          </span>
+          <span style="color: var(--text-muted);">Scope: ${state.ocrResultMeta.scope}</span>
+        </div>
+      ` : ""}
+
+      <div class="viewport-container" id="viewportWrap">
+        <div id="canvasWrapper">
+          <canvas id="pdfCanvas"></canvas>
+          <canvas id="overlayCanvas"></canvas>
+          <div id="cropBox" style="display: none;">
+            <div class="crop-handle crop-handle-nw" data-handle="nw"></div>
+            <div class="crop-handle crop-handle-n" data-handle="n"></div>
+            <div class="crop-handle crop-handle-ne" data-handle="ne"></div>
+            <div class="crop-handle crop-handle-w" data-handle="w"></div>
+            <div class="crop-handle crop-handle-e" data-handle="e"></div>
+            <div class="crop-handle crop-handle-sw" data-handle="sw"></div>
+            <div class="crop-handle crop-handle-s" data-handle="s"></div>
+            <div class="crop-handle crop-handle-se" data-handle="se"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `);
+};
+
+const ExtractedTablePanel = (state, dispatch) => {
+  const data = state.tableData || [];
+  const hasData = data.length > 0;
+  const totalRows = data.length;
+  const numCols = hasData && data[0] ? data[0].length : 0;
+  const visibleData = data.slice(0, state.visibleRowsLimit);
+  const baseName = (state.fileName || "table").replace(/\.[^/.]+$/, "");
+  const downloadNameXlsx = `${baseName}_${state.scope === "page" ? `page${state.currentPage}` : "full_document"}.xlsx`;
+  const downloadNameCsv = `${baseName}_${state.scope === "page" ? `page${state.currentPage}` : "full_document"}.csv`;
+
+  return adwCard(html`
+    <div class="panel-card">
+      <div class="card-panel-header">
+        <div class="panel-title flex-wrap">
+          <span>📋 Extracted Data</span>
+          ${hasData ? html`
+            <span class="value-badge">
+              ${totalRows} Rows × ${numCols} Cols
+            </span>
+          ` : ""}
+          ${adwSegmentedControl([
+            {
+              label: `Page ${state.currentPage}`,
+              active: state.scope === "page",
+              onClick: () => {
+                dispatch({ type: "SET_SCOPE", payload: "page" });
+                runExtraction();
+              },
+            },
+            {
+              label: `All (${state.numPages})`,
+              active: state.scope === "file",
+              onClick: () => {
+                dispatch({ type: "SET_SCOPE", payload: "file" });
+                runExtraction();
+              },
+            },
+          ], "160px")}
+        </div>
+
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button
+            class="btn btn-secondary btn-sm"
+            ?disabled=${!hasData}
+            @click=${() => exportJson(data)}
+            title="Copy as JSON"
+          >
+            JSON
+          </button>
+          <button
+            class="btn btn-secondary btn-sm"
+            ?disabled=${!hasData}
+            @click=${() => exportTsv(data)}
+            title="Copy as TSV (Excel paste ready)"
+          >
+            TSV
+          </button>
+          <button
+            class="btn btn-secondary btn-sm"
+            ?disabled=${!hasData}
+            @click=${() => exportCsv(data, false)}
+            title="Copy as CSV"
+          >
+            CSV
+          </button>
+          <button
+            class="btn btn-primary btn-sm"
+            ?disabled=${!hasData}
+            @click=${() => exportXlsx(data, downloadNameXlsx)}
+            title="Download Excel spreadsheet"
+          >
+            ${state.scope === "page" ? `Excel (P${state.currentPage})` : "Excel (All)"}
+          </button>
+          <button
+            class="btn btn-secondary btn-sm"
+            ?disabled=${!hasData}
+            @click=${() => exportCsv(data, true, downloadNameCsv)}
+            title="Download CSV file"
+          >
+            ${state.scope === "page" ? `CSV (P${state.currentPage})` : "CSV (All)"}
+          </button>
+        </div>
+      </div>
+
+      <div class="table-viewport">
+        ${!hasData ? adwStatusPage(
+          "📊",
+          "No Table Extracted Yet",
+          "Click Extract Table, drag a selection box on the PDF, or switch between Lattice & Stream modes.",
+          html`
+            <button class="btn btn-primary btn-pill" @click=${() => runExtraction()}>
+              Extract Table
+            </button>
+          `
+        ) : html`
+          <table class="extracted-table">
+            <thead>
+              <tr>
+                ${data[0].map((header, idx) => html`<th>${header || `Col ${idx + 1}`}</th>`)}
+              </tr>
+            </thead>
+            <tbody>
+              ${visibleData.slice(1).map(row => html`
+                <tr>
+                  ${row.map(cell => {
+                    const isNum = /^[\d,.\s%-]+$/.test((cell || "").trim()) && (cell || "").trim().length > 0;
+                    return html`<td class="${isNum ? "num" : ""}">${cell || "-"}</td>`;
+                  })}
+                </tr>
+              `)}
+            </tbody>
+          </table>
+
+          ${totalRows > state.visibleRowsLimit ? html`
+            <div class="flex justify-between items-center p-3 border-t border-[var(--adw-card-border)] mt-2">
+              <span class="text-xs" style="color: var(--text-muted);">
+                Showing ${state.visibleRowsLimit} of ${totalRows} rows
+              </span>
+              <div class="flex gap-2">
+                <button
+                  class="btn btn-secondary btn-sm"
+                  @click=${() => dispatch({ type: "SET_VISIBLE_ROWS", payload: state.visibleRowsLimit + 50 })}
+                >
+                  Show More (+50)
+                </button>
+                <button
+                  class="btn btn-primary btn-sm"
+                  @click=${() => dispatch({ type: "SET_VISIBLE_ROWS", payload: totalRows })}
+                >
+                  Show All
+                </button>
+              </div>
+            </div>
+          ` : ""}
+        `}
+      </div>
+    </div>
+  `);
+};
+
+const InfoModal = (dispatch) => html`
+  <div class="modal-backdrop" @click=${(e) => { if (e.target.classList.contains("modal-backdrop")) dispatch({ type: "CLOSE_MODAL" }); }}>
+    <div class="adw-modal">
+      <div class="modal-header">
+        <h3>📊 About Tabula Table Extractor</h3>
+        <button class="btn btn-flat btn-sm" @click=${() => dispatch({ type: "CLOSE_MODAL" })}>✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="text-sm" style="color: var(--text-muted);">
+          Client-side PDF table extraction engine for converting bordered, borderless, and scanned tables into Excel or CSV.
+        </p>
+
+        ${adwGroup("Capabilities", adwCard(html`
+          ${adwRow("⚡ Lattice Extraction", "Detects physical vector lines and ruling borders inside the PDF to form an exact grid matrix.")}
+          ${adwRow("🌊 Stream Extraction", "Uses whitespace gutter detection to split multi-column text streams without ruling lines.")}
+          ${adwRow("📑 Multi-Page Recognition", "Extract tables across all pages with automatic column alignment and header deduplication.")}
+          ${adwRow("🔍 Built-in Tesseract OCR", "Extracts data from scanned or rasterized image PDFs with image preprocessing.")}
+          ${adwRow("✂️ Interactive ROI & Cuts", "Drag to select a region of interest. In Stream mode, use Cuts to add, move, or delete column dividers.")}
+          ${adwRow("💾 Direct Excel & CSV Export", "Export instantly to .xlsx via SheetJS, copy as JSON/TSV/CSV, or download raw files.")}
+        `))}
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" @click=${() => dispatch({ type: "CLOSE_MODAL" })}>Got it</button>
+      </div>
+    </div>
+  </div>
+`;
+
+const ManualBoundsModal = (state, dispatch) => {
+  const pageNum = state.currentPage;
+  const crop = pageCropAreas[pageNum] || { x1: 0, x2: 612, y1: 0, y2: 792 };
+
+  const apply = () => {
+    const x1 = parseFloat(document.getElementById("mbX1").value) || 0;
+    const x2 = parseFloat(document.getElementById("mbX2").value) || 612;
+    const y1 = parseFloat(document.getElementById("mbY1").value) || 0;
+    const y2 = parseFloat(document.getElementById("mbY2").value) || 792;
+    pageCropAreas[pageNum] = { x1: Math.min(x1, x2), x2: Math.max(x1, x2), y1: Math.min(y1, y2), y2: Math.max(y1, y2) };
+    dispatch({ type: "CLOSE_MODAL" });
+    updateCropBoxVisual();
+    runExtraction();
+    showToast(`Applied manual ROI bounds to Page ${pageNum}!`);
+  };
+
+  return html`
+    <div class="modal-backdrop" @click=${(e) => { if (e.target.classList.contains("modal-backdrop")) dispatch({ type: "CLOSE_MODAL" }); }}>
+      <div class="adw-modal" style="max-width: 420px;">
+        <div class="modal-header">
+          <h3>⚙️ Manual Bounds (Page ${pageNum})</h3>
+          <button class="btn btn-flat btn-sm" @click=${() => dispatch({ type: "CLOSE_MODAL" })}>✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="text-xs" style="color: var(--text-muted);">
+            Set explicit PDF point coordinates (72 points per inch) for Page ${pageNum}.
+          </p>
+          ${adwCard(html`
+            <div class="p-4 grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">X1 (Left)</label>
+                <input id="mbX1" type="number" .value=${Math.round(crop.x1)} class="w-full" />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">X2 (Right)</label>
+                <input id="mbX2" type="number" .value=${Math.round(crop.x2)} class="w-full" />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Y1 (Bottom)</label>
+                <input id="mbY1" type="number" .value=${Math.round(crop.y1)} class="w-full" />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Y2 (Top)</label>
+                <input id="mbY2" type="number" .value=${Math.round(crop.y2)} class="w-full" />
+              </div>
+            </div>
+          `)}
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary btn-sm" @click=${() => dispatch({ type: "CLOSE_MODAL" })}>Cancel</button>
+          <button class="btn btn-primary btn-sm" @click=${apply}>Apply Bounds</button>
+        </div>
+      </div>
+    </div>
+  `;
+};
+
+const DemoSelectorModal = (state, dispatch) => {
+  const select = (type) => {
+    dispatch({ type: "CLOSE_MODAL" });
+    loadDemo(type);
+  };
+
+  return html`
+    <div class="modal-backdrop" @click=${(e) => { if (e.target.classList.contains("modal-backdrop")) dispatch({ type: "CLOSE_MODAL" }); }}>
+      <div class="adw-modal" style="max-width: 640px;">
+        <div class="modal-header">
+          <h3>⚡ Choose a Sample Document</h3>
+          <button class="btn btn-flat btn-sm" @click=${() => dispatch({ type: "CLOSE_MODAL" })}>✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="text-xs" style="color: var(--text-muted);">
+            Select a sample business document to test Lattice, Stream, multi-page cuts, and OCR:
+          </p>
+
+          <div class="demo-grid">
+            <div class="demo-card" @click=${() => select("lattice")}>
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-sm">📊 1. Grid Inventory</span>
+                <span class="value-badge">Lattice</span>
+              </div>
+              <p class="text-xs leading-relaxed" style="color: var(--text-muted);">
+                Vadodara Godown Inventory Summary with full grid borders, 4 columns, rates, quantities, and totals.
+              </p>
+              <button class="btn btn-primary btn-sm mt-auto">Load Lattice Demo</button>
+            </div>
+
+            <div class="demo-card" @click=${() => select("stream")}>
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-sm">🌊 2. Financial Report</span>
+                <span class="value-badge value-badge-success">Stream</span>
+              </div>
+              <p class="text-xs leading-relaxed" style="color: var(--text-muted);">
+                Consolidated Quarterly Statement with 6 columns separated by whitespace gutters without ruling lines.
+              </p>
+              <button class="btn btn-secondary btn-sm mt-auto">Load Stream Demo</button>
+            </div>
+
+            <div class="demo-card" @click=${() => select("multipage")}>
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-sm">📑 3. Multi-Page Manifest</span>
+                <span class="value-badge">2 Pages</span>
+              </div>
+              <p class="text-xs leading-relaxed" style="color: var(--text-muted);">
+                Ocean Cargo Logistics Manifest across 2 pages. Ideal for testing Apply All and page overrides.
+              </p>
+              <button class="btn btn-secondary btn-sm mt-auto">Load Multi-Page</button>
+            </div>
+
+            <div class="demo-card" @click=${() => select("ocr")}>
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-sm">📷 4. Scanned Receipt</span>
+                <span class="value-badge value-badge-warn">OCR</span>
+              </div>
+              <p class="text-xs leading-relaxed" style="color: var(--text-muted);">
+                High-resolution scanned receipt image with no digital text layer. Tests Otsu preprocessing and Tesseract OCR.
+              </p>
+              <button class="btn btn-warning btn-sm mt-auto">Load OCR Demo</button>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary btn-sm" @click=${() => dispatch({ type: "CLOSE_MODAL" })}>Close</button>
+        </div>
+      </div>
+    </div>
+  `;
+};
+
+const AdvancedSettingsModal = (state, dispatch) => {
+  const adv = state.advanced || DEFAULT_ADVANCED;
+
+  const resetDefaults = () => {
+    dispatch({
+      type: "SET_ADVANCED_SETTINGS",
+      payload: { ...DEFAULT_ADVANCED },
+    });
+    showToast("Reset extraction and OCR settings to defaults.");
+  };
+
+  const apply = () => {
+    const minLineLength = Math.max(2, parseFloat(document.getElementById("advMinLineLength").value) || 14);
+    const minColWidth = Math.max(2, parseFloat(document.getElementById("advMinColWidth").value) || 14);
+    const minRowHeight = Math.max(2, parseFloat(document.getElementById("advMinRowHeight").value) || 8);
+    const maxBorderThickness = Math.max(1, parseFloat(document.getElementById("advMaxBorderThickness").value) || 8);
+    const yTolerance = Math.max(1, parseFloat(document.getElementById("advYTolerance").value) || 6);
+    const minGutterWidth = Math.max(1, parseFloat(document.getElementById("advMinGutterWidth").value) || 4);
+    const pruneEmptyCols = document.getElementById("advPruneEmptyCols").checked;
+    const pruneEmptyRows = document.getElementById("advPruneEmptyRows").checked;
+
+    const ocrPreprocess = document.getElementById("advOcrPreprocess").value;
+    const ocrUpscale = parseInt(document.getElementById("advOcrUpscale").value, 10) || 2;
+    const ocrPsm = document.getElementById("advOcrPsm").value;
+    const ocrLang = document.getElementById("advOcrLang").value.trim() || "eng";
+    const ocrWhitelistMode = document.getElementById("advOcrWhitelistMode").value;
+    const ocrCustomWhitelist = (document.getElementById("advOcrCustomWhitelist") ? document.getElementById("advOcrCustomWhitelist").value : "").trim();
+    const ocrMinConfidence = Math.max(0, Math.min(95, parseInt(document.getElementById("advOcrMinConfidence").value, 10) || 30));
+    const ocrScope = document.getElementById("advOcrScope").value;
+    const ocrShowBoxes = document.getElementById("advOcrShowBoxes").checked;
+    const ocrDenoise = document.getElementById("advOcrDenoise").checked;
+    const ocrInvert = document.getElementById("advOcrInvert").checked;
+
+    dispatch({
+      type: "SET_ADVANCED_SETTINGS",
+      payload: {
+        minLineLength,
+        minColWidth,
+        minRowHeight,
+        maxBorderThickness,
+        yTolerance,
+        minGutterWidth,
+        pruneEmptyCols,
+        pruneEmptyRows,
+        ocrPreprocess,
+        ocrUpscale,
+        ocrPsm,
+        ocrLang,
+        ocrWhitelistMode,
+        ocrCustomWhitelist,
+        ocrMinConfidence,
+        ocrScope,
+        ocrShowBoxes,
+        ocrDenoise,
+        ocrInvert,
+      },
+    });
+    dispatch({ type: "CLOSE_MODAL" });
+    showToast("Applied advanced settings! Re-extracting table...");
+    drawDebugOverlay();
+    runExtraction();
+  };
+
+  return html`
+    <div class="modal-backdrop" @click=${(e) => { if (e.target.classList.contains("modal-backdrop")) dispatch({ type: "CLOSE_MODAL" }); }}>
+      <div class="adw-modal" style="max-width: 600px;">
+        <div class="modal-header">
+          <h3>⚙️ Advanced Extraction & OCR Settings</h3>
+          <button class="btn btn-flat btn-sm" @click=${() => dispatch({ type: "CLOSE_MODAL" })}>✕</button>
+        </div>
+        <div class="modal-body">
+          ${adwGroup("📐 Lattice Mode (Grid Lines)", adwCard(html`
+            <div class="p-4 grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Line Length (pt)</label>
+                <input id="advMinLineLength" type="number" min="2" max="60" .value=${adv.minLineLength} class="w-full" />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Col Width (pt)</label>
+                <input id="advMinColWidth" type="number" min="2" max="60" .value=${adv.minColWidth} class="w-full" />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Row Height (pt)</label>
+                <input id="advMinRowHeight" type="number" min="2" max="40" .value=${adv.minRowHeight} class="w-full" />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Max Bar Thickness (pt)</label>
+                <input id="advMaxBorderThickness" type="number" min="1" max="25" .value=${adv.maxBorderThickness} class="w-full" />
+              </div>
+            </div>
+          `))}
+
+          ${adwGroup("🌊 Stream Mode (Whitespace)", adwCard(html`
+            <div class="p-4 grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Y-Gap Tolerance (pt)</label>
+                <input id="advYTolerance" type="number" min="1" max="25" .value=${adv.yTolerance} class="w-full" />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Gutter Width (pt)</label>
+                <input id="advMinGutterWidth" type="number" min="1" max="30" .value=${adv.minGutterWidth} class="w-full" />
+              </div>
+            </div>
+          `))}
+
+          ${adwGroup("🔍 OCR Engine & Preprocessing", adwCard(html`
+            <div class="p-4 grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Image Preprocessing</label>
+                <select id="advOcrPreprocess" class="w-full">
+                  <option value="otsu" ?selected=${adv.ocrPreprocess === "otsu"}>Otsu Binarization (Optimal)</option>
+                  <option value="adaptive" ?selected=${adv.ocrPreprocess === "adaptive"}>Adaptive Local Threshold</option>
+                  <option value="contrast" ?selected=${adv.ocrPreprocess === "contrast"}>Grayscale + Contrast Boost</option>
+                  <option value="none" ?selected=${adv.ocrPreprocess === "none"}>None (Raw Pixels)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">OCR Upscale (DPI Boost)</label>
+                <select id="advOcrUpscale" class="w-full">
+                  <option value="2" ?selected=${adv.ocrUpscale === 2}>2x Scale (~300 DPI)</option>
+                  <option value="3" ?selected=${adv.ocrUpscale === 3}>3x Scale (Ultra High)</option>
+                  <option value="1" ?selected=${adv.ocrUpscale === 1}>1x Scale (Native)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Page Segmentation (PSM)</label>
+                <select id="advOcrPsm" class="w-full">
+                  <option value="6" ?selected=${adv.ocrPsm === "6"}>PSM 6: Uniform Block</option>
+                  <option value="3" ?selected=${adv.ocrPsm === "3"}>PSM 3: Auto Segmentation</option>
+                  <option value="11" ?selected=${adv.ocrPsm === "11"}>PSM 11: Sparse Text</option>
+                  <option value="4" ?selected=${adv.ocrPsm === "4"}>PSM 4: Single Column</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">OCR Language Code</label>
+                <input id="advOcrLang" type="text" .value=${adv.ocrLang || "eng"} class="w-full" />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Character Whitelist</label>
+                <select id="advOcrWhitelistMode" class="w-full">
+                  <option value="all" ?selected=${adv.ocrWhitelistMode === "all"}>All Characters</option>
+                  <option value="numeric" ?selected=${adv.ocrWhitelistMode === "numeric"}>Strict Numeric</option>
+                  <option value="alphanumeric" ?selected=${adv.ocrWhitelistMode === "alphanumeric"}>Alphanumeric</option>
+                  <option value="custom" ?selected=${adv.ocrWhitelistMode === "custom"}>Custom String</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Confidence (%)</label>
+                <input id="advOcrMinConfidence" type="number" min="0" max="95" .value=${adv.ocrMinConfidence ?? 30} class="w-full" />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">OCR Target Scope</label>
+                <select id="advOcrScope" class="w-full">
+                  <option value="auto" ?selected=${adv.ocrScope === "auto"}>Auto (Crop if set)</option>
+                  <option value="crop" ?selected=${adv.ocrScope === "crop"}>Crop Area Only</option>
+                  <option value="page" ?selected=${adv.ocrScope === "page"}>Full Page Always</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Custom Whitelist</label>
+                <input id="advOcrCustomWhitelist" type="text" .value=${adv.ocrCustomWhitelist || ""} placeholder="e.g. 0123456789.,$€-" class="w-full" />
+              </div>
+            </div>
+            ${adwRow("Show OCR Word Boxes", "Draw detected word boxes on canvas", html`
+              <input id="advOcrShowBoxes" type="checkbox" class="nd-switch" ?checked=${adv.ocrShowBoxes !== false} />
+            `)}
+            ${adwRow("3x3 Median Denoise", "Reduce salt-and-pepper noise", html`
+              <input id="advOcrDenoise" type="checkbox" class="nd-switch" ?checked=${adv.ocrDenoise !== false} />
+            `)}
+            ${adwRow("Invert Document Colors", "For white-on-dark scans", html`
+              <input id="advOcrInvert" type="checkbox" class="nd-switch" ?checked=${adv.ocrInvert} />
+            `)}
+          `))}
+
+          ${adwGroup("🧹 Matrix Cleanup", adwCard(html`
+            ${adwRow("Prune Empty Columns", "Remove columns with only whitespace", html`
+              <input id="advPruneEmptyCols" type="checkbox" class="nd-switch" ?checked=${adv.pruneEmptyCols} />
+            `)}
+            ${adwRow("Prune Empty Rows", "Remove rows with only whitespace", html`
+              <input id="advPruneEmptyRows" type="checkbox" class="nd-switch" ?checked=${adv.pruneEmptyRows} />
+            `)}
+          `))}
+        </div>
+        <div class="modal-footer justify-between">
+          <button class="btn btn-secondary btn-sm" @click=${resetDefaults}>Reset Defaults</button>
+          <div class="flex gap-2">
+            <button class="btn btn-secondary btn-sm" @click=${() => dispatch({ type: "CLOSE_MODAL" })}>Cancel</button>
+            <button class="btn btn-primary btn-sm" @click=${apply}>Apply & Re-extract</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+};
+
+const App = (state, dispatch) => html`
+  <app-layout title="Tabula Table Extractor" full-width>
+    <div class="tabula-main">
+      ${Toolbar(state, dispatch)}
+      ${OcrBanner(state.ocrProgress)}
+
+      <div class="workspace-grid">
+        ${DocumentViewport(state, dispatch)}
+        ${ExtractedTablePanel(state, dispatch)}
+      </div>
+    </div>
+
+    <div slot="utility">
+      ${UtilityPane(state, dispatch)}
+    </div>
+
+    ${state.modal === "info" ? InfoModal(dispatch) : ""}
+    ${state.modal === "manualBounds" ? ManualBoundsModal(state, dispatch) : ""}
+    ${state.modal === "advanced" ? AdvancedSettingsModal(state, dispatch) : ""}
+    ${state.modal === "demos" ? DemoSelectorModal(state, dispatch) : ""}
+  </app-layout>
+`;
+
+const appRoot = document.getElementById("app");
+
+function updateUI() {
+  render(App(store.getState(), store.dispatch.bind(store)), appRoot);
+  setupDragListeners();
+}
+
+updateUI();
+store.subscribe(updateUI);
+
+window.addEventListener("load", () => {
+  setTimeout(() => {
+    loadDemo("lattice");
+  }, 150);
+});

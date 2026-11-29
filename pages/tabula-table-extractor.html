@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tabula Table Extractor</title>
+
+    <link rel="stylesheet" href="/unified-theme.css" />
+    <link rel="stylesheet" href="/vendor/nd-switch.css" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module" src="/components/app-layout.js"></script>
+
+    <!-- Core Extractor Libraries -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+
+    <style>
+      /* Tabula Workspace & Canvas Styles (Libadwaita-aligned) */
+      .tabula-main {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+      }
+
+      .tabula-toolbar {
+        padding: 0.75rem 1rem;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+      }
+
+      .toolbar-left,
+      .toolbar-right {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+      }
+
+      .file-pill {
+        font-size: 0.8rem;
+        color: var(--text-muted);
+        max-width: 180px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-weight: 500;
+      }
+
+      .toolbar-divider {
+        width: 1px;
+        height: 1.25rem;
+        background: var(--adw-card-border);
+      }
+
+      .btn-sm {
+        padding: 4px 10px;
+        font-size: 0.78rem;
+      }
+
+      .btn-success {
+        background-color: var(--adw-success-bg);
+        color: var(--adw-success-fg);
+      }
+      .btn-success:hover {
+        filter: brightness(1.08);
+      }
+
+      .btn-warning {
+        background-color: var(--adw-warning-bg);
+        color: var(--adw-warning-fg);
+      }
+      .btn-warning:hover {
+        filter: brightness(1.08);
+      }
+
+      .btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+        pointer-events: none;
+      }
+
+      .workspace-grid {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 1rem;
+        min-height: 540px;
+      }
+
+      @media (min-width: 1024px) {
+        .workspace-grid {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+
+      .panel-card {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+      }
+
+      .card-panel-header {
+        padding: 0.65rem 1rem;
+        background: rgba(0, 0, 0, 0.025);
+        border-bottom: 1px solid var(--adw-card-border);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+      }
+
+      .panel-title {
+        font-size: 0.85rem;
+        font-weight: 700;
+        color: var(--adw-window-fg);
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+      }
+
+      .value-badge {
+        font-size: 0.72rem;
+        font-weight: 700;
+        color: var(--adw-accent-bg);
+        background: var(--primary-light);
+        padding: 2px 8px;
+        border-radius: 999px;
+        line-height: 1.3;
+      }
+
+      .value-badge-warn {
+        color: #92400e;
+        background: #fef3c7;
+      }
+
+      .value-badge-success {
+        color: #166534;
+        background: #dcfce7;
+      }
+
+      /* Document Viewport */
+      .viewport-container {
+        flex: 1;
+        overflow: auto;
+        position: relative;
+        background: rgba(0, 0, 0, 0.06);
+        display: flex;
+        min-height: 480px;
+        max-height: 720px;
+        padding: 1rem;
+      }
+
+      #canvasWrapper {
+        margin: auto;
+        position: relative;
+        user-select: none;
+        -webkit-user-select: none;
+        touch-action: none;
+        box-shadow: var(--shadow-md);
+        background: #ffffff;
+        border-radius: 4px;
+      }
+
+      #pdfCanvas {
+        display: block;
+        border-radius: 4px;
+      }
+
+      #overlayCanvas {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+        border-radius: 4px;
+      }
+
+      /* Crop Box & Handles */
+      #cropBox {
+        position: absolute;
+        border: 2px solid var(--adw-accent-bg);
+        background-color: rgba(53, 132, 228, 0.14);
+        z-index: 10;
+        pointer-events: auto;
+      }
+
+      .crop-handle {
+        position: absolute;
+        width: 14px;
+        height: 14px;
+        background-color: var(--adw-accent-bg);
+        border: 2px solid #ffffff;
+        border-radius: 3px;
+        z-index: 20;
+        padding: 6px;
+        margin: -6px;
+        box-sizing: content-box;
+      }
+      .crop-handle-nw { top: -7px; left: -7px; cursor: nwse-resize; }
+      .crop-handle-ne { top: -7px; right: -7px; cursor: nesw-resize; }
+      .crop-handle-sw { bottom: -7px; left: -7px; cursor: nesw-resize; }
+      .crop-handle-se { bottom: -7px; right: -7px; cursor: nwse-resize; }
+      .crop-handle-n { top: -7px; left: calc(50% - 7px); cursor: ns-resize; }
+      .crop-handle-s { bottom: -7px; left: calc(50% - 7px); cursor: ns-resize; }
+      .crop-handle-w { top: calc(50% - 7px); left: -7px; cursor: ew-resize; }
+      .crop-handle-e { top: calc(50% - 7px); right: -7px; cursor: ew-resize; }
+
+      .drag-over {
+        outline: 2px dashed var(--adw-accent-bg) !important;
+        outline-offset: -4px;
+      }
+
+      /* Table Preview */
+      .table-viewport {
+        flex: 1;
+        overflow: auto;
+        padding: 0.5rem;
+        min-height: 480px;
+        max-height: 720px;
+      }
+
+      .extracted-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.8rem;
+      }
+
+      .extracted-table th,
+      .extracted-table td {
+        border: 1px solid var(--adw-card-border);
+        padding: 0.45rem 0.65rem;
+        text-align: left;
+      }
+
+      .extracted-table thead tr {
+        background: var(--table-header-bg);
+        color: var(--adw-window-fg);
+        font-weight: 700;
+        position: sticky;
+        top: 0;
+        z-index: 5;
+      }
+
+      .extracted-table tbody tr:nth-child(even) {
+        background: rgba(0, 0, 0, 0.02);
+      }
+
+      .extracted-table td.num {
+        text-align: right;
+        font-family: ui-monospace, SFMono-Regular, monospace;
+      }
+
+      /* OCR Progress Banner */
+      .ocr-banner {
+        background: #fffbeb;
+        border: 1px solid #fde68a;
+        color: #92400e;
+        border-radius: var(--radius-lg);
+        padding: 0.75rem 1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.45rem;
+        font-size: 0.825rem;
+      }
+
+      .ocr-bar-bg {
+        background: rgba(0, 0, 0, 0.08);
+        border-radius: 9999px;
+        height: 6px;
+        overflow: hidden;
+        width: 100%;
+      }
+
+      .ocr-bar-fill {
+        background: var(--adw-warning-bg);
+        height: 100%;
+        width: 0%;
+        transition: width 0.2s;
+      }
+
+      .ocr-active-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        font-size: 0.75rem;
+        padding: 0.15rem 0.6rem;
+        border-radius: 9999px;
+        background: #dcfce7;
+        border: 1px solid #bbf7d0;
+        color: #166534;
+        font-weight: 600;
+      }
+
+      /* Modals */
+      .adw-modal {
+        background: var(--adw-window-bg);
+        border: 1px solid var(--adw-card-border);
+        border-radius: var(--radius-lg);
+        max-width: 600px;
+        width: 100%;
+        max-height: 90vh;
+        overflow-y: auto;
+        box-shadow: var(--shadow-lg);
+        display: flex;
+        flex-direction: column;
+      }
+
+      .modal-header {
+        padding: 0.9rem 1.25rem;
+        background: var(--adw-header-bg);
+        border-bottom: 1px solid var(--adw-card-border);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      .modal-header h3 {
+        margin: 0;
+        font-size: 1rem;
+        font-weight: 700;
+      }
+
+      .modal-body {
+        padding: 1.25rem;
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        font-size: 0.875rem;
+      }
+
+      .modal-footer {
+        padding: 0.85rem 1.25rem;
+        border-top: 1px solid var(--adw-card-border);
+        background: var(--adw-card-bg);
+        display: flex;
+        justify-content: flex-end;
+        gap: 0.5rem;
+      }
+
+      .demo-grid {
+        display: grid;
+        grid-template-columns: 1fr;
+        gap: 0.75rem;
+      }
+      @media (min-width: 560px) {
+        .demo-grid {
+          grid-template-columns: 1fr 1fr;
+        }
+      }
+
+      .demo-card {
+        background: var(--adw-card-bg);
+        border: 1px solid var(--adw-card-border);
+        border-radius: var(--radius-lg);
+        padding: 0.9rem;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        text-align: left;
+      }
+      .demo-card:hover {
+        border-color: var(--adw-accent-bg);
+        box-shadow: var(--shadow-md);
+        transform: translateY(-1px);
+      }
+
+      /* Toast Notification */
+      .toast-container {
+        position: fixed;
+        bottom: 1.25rem;
+        right: 1.25rem;
+        z-index: 200;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        pointer-events: none;
+      }
+
+      .adw-toast {
+        padding: 0.65rem 1rem;
+        border-radius: 999px;
+        background: #2e2e2e;
+        color: #ffffff;
+        box-shadow: var(--shadow-lg);
+        font-size: 0.825rem;
+        font-weight: 500;
+        pointer-events: auto;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        animation: slideIn 0.2s ease-out;
+      }
+
+      @keyframes slideIn {
+        from { transform: translateY(1rem); opacity: 0; }
+        to { transform: translateY(0); opacity: 1; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div class="toast-container" id="toastBox"></div>
+    <script type="module" src="/tabula-table-extractor.js"></script>
+  </body>
+</html>
