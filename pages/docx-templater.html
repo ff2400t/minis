@@ -226,18 +226,104 @@
         });
       };
 
+      const renderSingleDocx = (templateContent, row) => {
+        const docZip = new PizZip(new Uint8Array(templateContent));
+        const doc = new window.docxtemplater(docZip, {
+          paragraphLoop: true,
+          linebreaks: true,
+        });
+        doc.render(row);
+        return doc.getZip().generate({
+          type: "uint8array",
+          mimeType:
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          compression: "DEFLATE",
+        });
+      };
+
+      const loadScript = (src) =>
+        new Promise((resolve, reject) => {
+          if (document.querySelector(`script[src="${src}"]`)) {
+            resolve();
+            return;
+          }
+          const script = document.createElement("script");
+          script.src = src;
+          script.onload = () => resolve();
+          script.onerror = () => reject(new Error(`Failed to load ${src}`));
+          document.head.appendChild(script);
+        });
+
+      const convertDocxToPdf = async (docxUint8Array) => {
+        const [docxPreviewMod] = await Promise.all([
+          import("https://esm.sh/docx-preview@0.3.3"),
+          loadScript(
+            "https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js",
+          ),
+        ]);
+        const renderAsync = docxPreviewMod.renderAsync ||
+          docxPreviewMod.default?.renderAsync;
+
+        if (!renderAsync || !window.html2pdf) {
+          throw new Error("PDF conversion libraries failed to initialize.");
+        }
+
+        const wrapper = document.createElement("div");
+        wrapper.style.position = "fixed";
+        wrapper.style.left = "0";
+        wrapper.style.top = "0";
+        wrapper.style.width = "0";
+        wrapper.style.height = "0";
+        wrapper.style.overflow = "hidden";
+        wrapper.style.pointerEvents = "none";
+
+        const container = document.createElement("div");
+        container.style.width = "210mm";
+        container.style.background = "#ffffff";
+        wrapper.appendChild(container);
+        document.body.appendChild(wrapper);
+
+        try {
+          await renderAsync(docxUint8Array.slice().buffer, container, null, {
+            inWrapper: false,
+            ignoreHeight: true,
+            breakPages: true,
+          });
+          const pages = container.querySelectorAll("section");
+          pages.forEach((page, index) => {
+            const isLast = index === pages.length - 1;
+            page.style.pageBreakAfter = isLast ? "auto" : "always";
+            page.style.breakAfter = isLast ? "auto" : "page";
+          });
+          const pdfBlob = await window.html2pdf()
+            .set({
+              margin: 0,
+              image: { type: "jpeg", quality: 0.98 },
+              html2canvas: { scale: 2, useCORS: true, logging: false },
+              jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+              pagebreak: { mode: ["css", "legacy"] },
+            })
+            .from(container)
+            .outputPdf("blob");
+          return new Uint8Array(await pdfBlob.arrayBuffer());
+        } finally {
+          wrapper.remove();
+        }
+      };
+
       // --- State Management ---
       const initialState = {
         parsedData: [],
         headers: [],
         selectedColumn: "",
         templateFile: null,
-        combineIntoSingle: false,
+        outputMode: "multiple-docx",
         error: "",
         hint: "",
         previewExpanded: true,
         helpOpen: false,
         isGenerating: false,
+        progressText: "",
         downloadUrl: "",
         downloadName: "generated_documents.zip",
       };
@@ -267,12 +353,14 @@
             };
           case "COLUMN_SELECTED":
             return { ...state, selectedColumn: action.value };
-          case "TOGGLE_COMBINE":
+          case "SET_OUTPUT_MODE":
             return {
               ...state,
-              combineIntoSingle: !state.combineIntoSingle,
+              outputMode: action.value,
               downloadUrl: "",
             };
+          case "SET_PROGRESS":
+            return { ...state, progressText: action.text };
           case "TOGGLE_PREVIEW":
             return { ...state, previewExpanded: !state.previewExpanded };
           case "TOGGLE_HELP":
@@ -282,11 +370,18 @@
           case "CLEAR_HINT":
             return { ...state, hint: "" };
           case "START_GENERATION":
-            return { ...state, isGenerating: true, error: "", hint: "" };
+            return {
+              ...state,
+              isGenerating: true,
+              progressText: "Starting...",
+              error: "",
+              hint: "",
+            };
           case "GENERATION_SUCCESS":
             return {
               ...state,
               isGenerating: false,
+              progressText: "",
               downloadUrl: action.url,
               downloadName: action.name,
             };
@@ -294,6 +389,7 @@
             return {
               ...state,
               isGenerating: false,
+              progressText: "",
               error: action.error,
             };
           default:
@@ -319,20 +415,69 @@
         try {
           const reader = new FileReader();
           reader.readAsArrayBuffer(state.templateFile);
-          reader.onload = (evt) => {
+          reader.onload = async (evt) => {
             try {
               const content = evt.target.result;
-              const blob = state.combineIntoSingle
-                ? generateCombinedDocx(content, state.parsedData)
-                : generateDocxZip(
+              let blob;
+              let name;
+
+              if (state.outputMode === "single-docx") {
+                dispatch({
+                  type: "SET_PROGRESS",
+                  text: "Combining documents...",
+                });
+                blob = generateCombinedDocx(content, state.parsedData);
+                name = "combined_documents.docx";
+              } else if (state.outputMode === "single-pdf") {
+                dispatch({
+                  type: "SET_PROGRESS",
+                  text: "Combining documents...",
+                });
+                const combinedDocxBlob = generateCombinedDocx(
+                  content,
+                  state.parsedData,
+                );
+                dispatch({
+                  type: "SET_PROGRESS",
+                  text: "Converting to PDF...",
+                });
+                const pdfBytes = await convertDocxToPdf(
+                  new Uint8Array(await combinedDocxBlob.arrayBuffer()),
+                );
+                blob = new Blob([pdfBytes], { type: "application/pdf" });
+                name = "combined_documents.pdf";
+              } else if (state.outputMode === "multiple-pdf") {
+                const zip = new PizZip();
+                const folder = zip.folder("documents");
+                for (let i = 0; i < state.parsedData.length; i++) {
+                  const row = state.parsedData[i];
+                  dispatch({
+                    type: "SET_PROGRESS",
+                    text: `Converting ${i + 1} / ${state.parsedData.length}...`,
+                  });
+                  const docxBytes = renderSingleDocx(content, row);
+                  const pdfBytes = await convertDocxToPdf(docxBytes);
+                  let filename = "document_" + (i + 1);
+                  if (state.selectedColumn && row[state.selectedColumn]) {
+                    filename = row[state.selectedColumn].toString().replace(
+                      /[^a-z0-9]/gi,
+                      "_",
+                    );
+                  }
+                  folder.file(filename + ".pdf", pdfBytes);
+                }
+                blob = zip.generate({ type: "blob" });
+                name = "generated_pdfs.zip";
+              } else {
+                blob = generateDocxZip(
                   content,
                   state.parsedData,
                   state.selectedColumn,
                 );
+                name = "generated_documents.zip";
+              }
+
               const url = URL.createObjectURL(blob);
-              const name = state.combineIntoSingle
-                ? "combined_documents.docx"
-                : "generated_documents.zip";
               dispatch({ type: "GENERATION_SUCCESS", url, name });
             } catch (err) {
               console.error(err);
@@ -475,6 +620,11 @@
         const hasData = s.parsedData.length > 0;
         const hasTemplate = Boolean(s.templateFile);
         const canGenerate = hasData && hasTemplate && !s.isGenerating;
+        const isSingle = s.outputMode === "single-docx" ||
+          s.outputMode === "single-pdf";
+        const isPdf = s.outputMode === "multiple-pdf" ||
+          s.outputMode === "single-pdf";
+        const outputExt = isPdf ? "pdf" : "docx";
 
         return html`
           ${helpModal(s.helpOpen)}
@@ -567,31 +717,41 @@
                 )}
 
                 ${adwRow(
-                  "Combine into a single .docx",
-                  "Join all generated documents into one file separated by page breaks",
+                  "Output Format",
+                  isPdf
+                    ? "Note: Browser PDF conversion uses HTML rendering—please check generated PDFs for any layout differences."
+                    : "Choose whether to export Word or PDF files, separately or combined",
                   html`
-                    <input
-                      type="checkbox"
-                      class="nd-switch"
-                      .checked="${s.combineIntoSingle}"
-                      @change="${() => dispatch({ type: "TOGGLE_COMBINE" })}"
+                    <select
+                      class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium"
+                      .value="${s.outputMode}"
+                      @change="${(e) =>
+                        dispatch({
+                          type: "SET_OUTPUT_MODE",
+                          value: e.target.value,
+                        })}"
                     >
+                      <option value="multiple-docx">Multiple Word files (.zip)</option>
+                      <option value="single-docx">Single Word file (.docx)</option>
+                      <option value="multiple-pdf">Multiple PDF files (.zip)</option>
+                      <option value="single-pdf">Single PDF file (.pdf)</option>
+                    </select>
                   `,
                 )}
 
                 ${withDisabledHint(
-                  !hasData || s.combineIntoSingle,
+                  !hasData || isSingle,
                   !hasData
                     ? "Paste your Excel/Sheets data in Step 1 first so column names can be detected."
-                    : "Filename column is only used when generating separate .docx files in a ZIP.",
+                    : "Filename column is only used when generating multiple files in a ZIP.",
                   adwRow(
                     "Filename Column",
-                    "Column used to name each generated .docx file",
+                    "Column used to name each file in the ZIP",
                     html`
                       <select
                         class="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium"
                         .value="${s.selectedColumn}"
-                        ?disabled="${!hasData || s.combineIntoSingle}"
+                        ?disabled="${!hasData || isSingle}"
                         @change="${(e) =>
                           dispatch({
                             type: "COLUMN_SELECTED",
@@ -622,9 +782,9 @@
                     ? "Waiting for source data in Step 1"
                     : !hasTemplate
                     ? "Waiting for a .docx template in Step 2"
-                    : s.combineIntoSingle
-                    ? `Ready to combine ${s.parsedData.length} documents into one .docx`
-                    : `Ready to generate ${s.parsedData.length} .docx files`,
+                    : isSingle
+                    ? `Ready to combine ${s.parsedData.length} documents into one .${outputExt}`
+                    : `Ready to generate ${s.parsedData.length} .${outputExt} files`,
                   html`
                     <div class="flex items-center gap-3">
                       ${withDisabledHint(
@@ -638,10 +798,8 @@
                             @click="${handleGenerate}"
                             ?disabled="${!canGenerate}"
                           >
-                            ${s.isGenerating
-                              ? html`<div class="spinner border-white" style="width:1rem; height:1rem; border-width:2px;"></div> Generating...`
-                              : s.combineIntoSingle
-                              ? "Generate .docx"
+                            ${isSingle
+                              ? `Generate .${outputExt}`
                               : "Generate Zip"}
                           </button>
                         `,
@@ -654,13 +812,21 @@
                             download="${s.downloadName}"
                             class="btn btn-secondary text-primary font-bold"
                           >
-                            ${s.combineIntoSingle ? "Download .docx" : "Download ZIP"}
+                            ${isSingle ? `Download .${outputExt}` : "Download ZIP"}
                           </a>
                         `
                         : nothing}
                     </div>
                   `,
                 )}
+                ${s.isGenerating
+                  ? html`
+                    <div class="flex items-center gap-2.5 px-4 py-3 border-t border-[var(--adw-card-border)] text-sm text-slate-600">
+                      <div class="spinner" style="width:1rem; height:1rem; border-width:2px;"></div>
+                      <span>${s.progressText || "Processing..."}</span>
+                    </div>
+                  `
+                  : nothing}
               `),
             )}
           </div>
