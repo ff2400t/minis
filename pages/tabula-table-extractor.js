@@ -6,6 +6,11 @@ import {
   adwSegmentedControl,
   adwStatusPage,
 } from "/components/ui.js";
+import {
+  extractFilledRectsFromOpList,
+  detectRowBackgroundBands,
+  groupTextNodesWithRowBands,
+} from "./tabula-row-bands.js";
 
 if (window.pdfjsLib) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -21,6 +26,7 @@ const DEFAULT_ADVANCED = {
   maxBorderThickness: 8,  // pt: Maximum thickness for filled bars to count as single ruling lines (Lattice)
   yTolerance: 6,          // pt: Vertical text clustering tolerance (Stream)
   minGutterWidth: 4,      // pt: Minimum whitespace gap between columns (Stream)
+  detectRowBands: true,   // Detect alternating row background colors to group multi-line rows (Stream)
   pruneEmptyCols: true,   // Automatically prune columns containing only whitespace
   pruneEmptyRows: true,   // Automatically prune rows containing only whitespace
 
@@ -55,6 +61,7 @@ const initialState = {
   scope: 'page', // 'page' | 'file'
   autoMode: true,
   pruneEmptyCols: initialAdvanced.pruneEmptyCols,
+  detectRowBands: initialAdvanced.detectRowBands ?? true,
   showBounds: true,
   yTolerance: initialAdvanced.yTolerance,
   advanced: initialAdvanced,
@@ -107,6 +114,13 @@ function appReducer(state, action) {
         advanced: { ...state.advanced, pruneEmptyCols: action.payload }
       };
 
+    case 'SET_DETECT_ROW_BANDS':
+      return {
+        ...state,
+        detectRowBands: action.payload,
+        advanced: { ...state.advanced, detectRowBands: action.payload }
+      };
+
     case 'SET_SHOW_BOUNDS':
       return { ...state, showBounds: action.payload };
 
@@ -124,7 +138,8 @@ function appReducer(state, action) {
         ...state,
         advanced: nextAdv,
         yTolerance: nextAdv.yTolerance ?? state.yTolerance,
-        pruneEmptyCols: nextAdv.pruneEmptyCols ?? state.pruneEmptyCols
+        pruneEmptyCols: nextAdv.pruneEmptyCols ?? state.pruneEmptyCols,
+        detectRowBands: nextAdv.detectRowBands ?? state.detectRowBands
       };
     }
 
@@ -218,7 +233,29 @@ let currentPdfDoc = null;
 let currentRenderedViewport = null;
 let rawPageTextItems = [];
 let streamColumnDividers = [];
+let streamRowBands = [];
 let latticeResult = null;
+
+async function detectPageRowBands(page, area = null) {
+  const s = store.getState();
+  const adv = s.advanced || DEFAULT_ADVANCED;
+  if (s.detectRowBands === false || adv.detectRowBands === false) return [];
+  try {
+    const opList = await page.getOperatorList();
+    const filledRects = extractFilledRectsFromOpList(opList, pdfjsLib.OPS, {
+      minBandHeight: Math.max(4, adv.maxBorderThickness ?? 8),
+      minBandWidth: 40,
+      pageObjs: page.objs,
+    });
+    return detectRowBackgroundBands(filledRects, area, {
+      minRowHeight: Math.max(2, adv.minRowHeight ?? 8),
+      minBandWidth: 40,
+    });
+  } catch (err) {
+    console.warn('Row background band detection skipped:', err);
+    return [];
+  }
+}
 let pageCropAreas = {};           // per-page overrides  { pageNum: {x1,x2,y1,y2} }
 let customColumnDividers = {};    // per-page overrides  { pageNum: [x, ...] }
 let globalCropArea = null;        // global default crop applied to all pages
@@ -328,8 +365,8 @@ function preprocessMultiSpaceTextNodes(items) {
   return result;
 }
 
-function parseTabulaStream(items, yTolerance = 6, area = null, userDividers = null) {
-  if (!items || items.length === 0) return { matrix: [], dividers: [] };
+function parseTabulaStream(items, yTolerance = 6, area = null, userDividers = null, rowBands = null) {
+  if (!items || items.length === 0) return { matrix: [], dividers: [], rowBands: [] };
 
   const processedItems = preprocessMultiSpaceTextNodes(items);
   let textNodes = processedItems.map(item => ({
@@ -348,25 +385,11 @@ function parseTabulaStream(items, yTolerance = 6, area = null, userDividers = nu
     });
   }
 
-  if (textNodes.length === 0) return { matrix: [], dividers: [] };
+  if (textNodes.length === 0) return { matrix: [], dividers: [], rowBands: rowBands || [] };
 
   textNodes.sort((a, b) => b.y - a.y || a.x - b.x);
 
-  const rows = [];
-  let currentRow = [];
-  let currentY = null;
-
-  for (const node of textNodes) {
-    if (currentY === null || Math.abs(currentY - node.y) <= yTolerance) {
-      currentRow.push(node);
-      currentY = node.y;
-    } else {
-      rows.push(currentRow);
-      currentRow = [node];
-      currentY = node.y;
-    }
-  }
-  if (currentRow.length) rows.push(currentRow);
+  const rows = groupTextNodesWithRowBands(textNodes, rowBands, yTolerance);
 
   let minX = Infinity;
   let maxX = -Infinity;
@@ -461,7 +484,7 @@ function parseTabulaStream(items, yTolerance = 6, area = null, userDividers = nu
     finalMatrix = finalMatrix.filter(row => row.some(cell => (cell || '').trim().length > 0));
   }
 
-  return { matrix: finalMatrix, dividers, colBounds };
+  return { matrix: finalMatrix, dividers, colBounds, rowBands: rowBands || [] };
 }
 
 async function parseTabulaLattice(page, textItems, area = null) {
@@ -774,13 +797,29 @@ async function autoSelectMode() {
     const OPS = pdfjsLib.OPS;
 
     let lineOpCount = 0;
+    let strokeLineCount = 0;
     for (let i = 0; i < opList.fnArray.length; i++) {
       const fn = opList.fnArray[i];
       if (fn === OPS.rectangle || fn === OPS.lineTo || fn === OPS.constructPath) {
         lineOpCount++;
       }
+      if (fn === OPS.lineTo) {
+        strokeLineCount++;
+      }
     }
-    const detectedMode = lineOpCount > 15 ? 'lattice' : 'stream';
+
+    let detectedMode = lineOpCount > 15 ? 'lattice' : 'stream';
+    if (detectedMode === 'lattice' && strokeLineCount < 4) {
+      const filledRects = extractFilledRectsFromOpList(opList, OPS, {
+        minBandHeight: 8,
+        minBandWidth: 40,
+        pageObjs: page.objs,
+      });
+      const bands = detectRowBackgroundBands(filledRects);
+      if (bands.length >= 2) {
+        detectedMode = 'stream';
+      }
+    }
     store.dispatch({ type: 'SET_MODE', payload: detectedMode });
   } catch (err) {
     console.error('Auto mode detection error:', err);
@@ -917,14 +956,16 @@ async function runExtraction() {
         if (s.mode === 'lattice') {
           const res = await parseTabulaLattice(page, items, pageCrop);
           if (res.error || !res.matrix || res.matrix.length === 0) {
-            const streamRes = parseTabulaStream(items, s.yTolerance, pageCrop, userCuts);
+            const rowBands = await detectPageRowBands(page, pageCrop);
+            const streamRes = parseTabulaStream(items, s.yTolerance, pageCrop, userCuts, rowBands);
             pMatrix = streamRes.matrix || [];
             if (pMatrix.length > 0) streamFallbackCount++;
           } else {
             pMatrix = res.matrix || [];
           }
         } else {
-          const res = parseTabulaStream(items, s.yTolerance, pageCrop, userCuts);
+          const rowBands = await detectPageRowBands(page, pageCrop);
+          const res = parseTabulaStream(items, s.yTolerance, pageCrop, userCuts, rowBands);
           pMatrix = res.matrix || [];
         }
 
@@ -951,6 +992,7 @@ async function runExtraction() {
       const userCuts = getEffectiveCuts(currentPageNum);
 
       if (s.mode === 'lattice') {
+        streamRowBands = [];
         const res = await parseTabulaLattice(page, rawPageTextItems, pageCrop);
         latticeResult = res;
         if (res.error) {
@@ -960,7 +1002,9 @@ async function runExtraction() {
           combinedMatrix = pruneEmptyColumns(res.matrix || []);
         }
       } else {
-        const res = parseTabulaStream(rawPageTextItems, s.yTolerance, pageCrop, userCuts);
+        const rowBands = s.ocrActive ? [] : await detectPageRowBands(page, pageCrop);
+        streamRowBands = rowBands;
+        const res = parseTabulaStream(rawPageTextItems, s.yTolerance, pageCrop, userCuts, rowBands);
         streamColumnDividers = res.dividers || [];
         combinedMatrix = pruneEmptyColumns(res.matrix || []);
       }
@@ -1011,6 +1055,26 @@ function drawDebugOverlay() {
   const s = store.getState();
   const pageNum = s.currentPage;
   const cropArea = getEffectiveCrop(pageNum);
+
+  if (s.mode === 'stream' && streamRowBands.length > 0 && s.detectRowBands) {
+    oCtx.save();
+    streamRowBands.forEach(band => {
+      const [px1, py1] = vp.convertToViewportPoint(band.x1, band.y2);
+      const [px2, py2] = vp.convertToViewportPoint(band.x2, band.y1);
+      const bx = Math.min(px1, px2);
+      const by = Math.min(py1, py2);
+      const bw = Math.abs(px2 - px1);
+      const bh = Math.abs(py2 - py1);
+
+      oCtx.fillStyle = band.isInferred ? 'rgba(59, 130, 246, 0.08)' : 'rgba(16, 185, 129, 0.12)';
+      oCtx.strokeStyle = band.isInferred ? 'rgba(59, 130, 246, 0.45)' : 'rgba(16, 185, 129, 0.55)';
+      oCtx.lineWidth = 1;
+      oCtx.setLineDash(band.isInferred ? [3, 3] : []);
+      oCtx.fillRect(bx, by, bw, bh);
+      oCtx.strokeRect(bx, by, bw, bh);
+    });
+    oCtx.restore();
+  }
 
   if (s.mode === 'stream' && streamColumnDividers.length > 0) {
     const yTop = cropArea ? cropArea.y2 : vp.viewBox[3];
@@ -2164,6 +2228,88 @@ async function createScannedOcrDemoPdf() {
   return await canvasToPdfBuffer(c, 612, 792);
 }
 
+// Demo 5: 🦓 Zebra-Striped Multi-Line Table (Alternating Row Background Colors)
+function createZebraDemoPdf() {
+  const stream = `
+    BT
+    /F1 12 Tf
+    1 0 0 1 45 745 Tm (METRO LOGISTICS & FREIGHT CO.) Tj
+    /F1 9 Tf
+    1 0 0 1 45 730 Tm (Dispatch Register - Alternating Row Shading with Multi-Line Descriptions) Tj
+    ET
+    q
+    0.15 0.23 0.35 rg
+    45 688 522 22 re f
+    Q
+    BT
+    /F1 9 Tf
+    1 1 1 rg
+    1 0 0 1 52 695 Tm (Shipment ID) Tj
+    1 0 0 1 135 695 Tm (Consignee & Delivery Notes) Tj
+    1 0 0 1 395 695 Tm (Status) Tj
+    1 0 0 1 490 695 Tm (Amount) Tj
+    ET
+    q
+    0.93 0.95 0.98 rg
+    45 648 522 36 re f
+    45 574 522 36 re f
+    45 500 522 36 re f
+    Q
+    BT
+    /F1 8.5 Tf
+    0 0 0 rg
+    1 0 0 1 52 670 Tm (SHP-1001) Tj
+    1 0 0 1 135 670 Tm (Apex Retail Hub - North Dock) Tj
+    1 0 0 1 135 658 Tm (24 Pallets / Fragile Electronics) Tj
+    1 0 0 1 395 670 Tm (Delivered) Tj
+    1 0 0 1 490 670 Tm ($4,250.00) Tj
+
+    1 0 0 1 52 632 Tm (SHP-1002) Tj
+    1 0 0 1 135 632 Tm (Beacon Pharma Warehouse B2) Tj
+    1 0 0 1 135 620 Tm (Cold Chain 2-8C / Priority) Tj
+    1 0 0 1 395 632 Tm (In Transit) Tj
+    1 0 0 1 490 632 Tm ($6,820.00) Tj
+
+    1 0 0 1 52 596 Tm (SHP-1003) Tj
+    1 0 0 1 135 596 Tm (Crestline Hardware Supply) Tj
+    1 0 0 1 135 584 Tm (12 Crates / Forklift Required) Tj
+    1 0 0 1 395 596 Tm (Delivered) Tj
+    1 0 0 1 490 596 Tm ($2,190.00) Tj
+
+    1 0 0 1 52 558 Tm (SHP-1004) Tj
+    1 0 0 1 135 558 Tm (Delta Foods Regional Depot) Tj
+    1 0 0 1 135 546 Tm (Dry Goods / Gate 4 Appointment) Tj
+    1 0 0 1 395 558 Tm (Pending) Tj
+    1 0 0 1 490 558 Tm ($3,410.00) Tj
+
+    1 0 0 1 52 522 Tm (SHP-1005) Tj
+    1 0 0 1 135 522 Tm (Evergreen Solar Components) Tj
+    1 0 0 1 135 510 Tm (18 Inverter Units / Insured) Tj
+    1 0 0 1 395 522 Tm (Delivered) Tj
+    1 0 0 1 490 522 Tm ($9,540.00) Tj
+    ET
+  `;
+  const clean = stream.trim();
+  const pdf = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+5 0 obj << /Length ${clean.length} >>
+stream
+${clean}
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+500
+%%EOF`;
+  return new TextEncoder().encode(pdf);
+}
+
 // Unified Demo Loader
 async function loadDemo(type = 'lattice') {
   try {
@@ -2184,6 +2330,10 @@ async function loadDemo(type = 'lattice') {
       await loadPDF(pdfBuffer, 'Demo_Scanned_Receipt_OCR.pdf');
       store.dispatch({ type: 'SET_MODE', payload: 'stream' });
       showToast('📷 Scanned image loaded (no digital text). Click 🔍 OCR to recognize table!');
+    } else if (type === 'zebra') {
+      await loadPDF(createZebraDemoPdf(), 'Demo_Zebra_Striped_MultiLine.pdf');
+      store.dispatch({ type: 'SET_MODE', payload: 'stream' });
+      showToast('Loaded Sample 5: Zebra-Striped Multi-Line Table (Alt Row Color Detection)');
     }
   } catch (err) {
     console.error('Demo loading error:', err);
@@ -2364,6 +2514,21 @@ const UtilityPane = (state, dispatch) => html`
           />
         `
       )}
+      ${state.mode === "stream" ? adwRow(
+        "Alt Row Colors",
+        "Group multi-line zebra rows",
+        html`
+          <input
+            type="checkbox"
+            class="nd-switch"
+            .checked=${state.detectRowBands}
+            @change=${(e) => {
+              dispatch({ type: "SET_DETECT_ROW_BANDS", payload: e.target.checked });
+              runExtraction();
+            }}
+          />
+        `
+      ) : ""}
       ${state.mode === "stream" ? adwRow(
         "Y-Gap Tolerance",
         "Row clustering (pt)",
@@ -2916,6 +3081,17 @@ const DemoSelectorModal = (state, dispatch) => {
               </p>
               <button class="btn btn-warning btn-sm mt-auto">Load OCR Demo</button>
             </div>
+
+            <div class="demo-card" @click=${() => select("zebra")}>
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-sm">🦓 5. Zebra-Striped Table</span>
+                <span class="value-badge value-badge-success">Alt Rows</span>
+              </div>
+              <p class="text-xs leading-relaxed" style="color: var(--text-muted);">
+                Multi-line dispatch table with alternating row background colors and no grid lines. Tests row band detection.
+              </p>
+              <button class="btn btn-secondary btn-sm mt-auto">Load Zebra Demo</button>
+            </div>
           </div>
         </div>
         <div class="modal-footer">
@@ -2944,6 +3120,7 @@ const AdvancedSettingsModal = (state, dispatch) => {
     const maxBorderThickness = Math.max(1, parseFloat(document.getElementById("advMaxBorderThickness").value) || 8);
     const yTolerance = Math.max(1, parseFloat(document.getElementById("advYTolerance").value) || 6);
     const minGutterWidth = Math.max(1, parseFloat(document.getElementById("advMinGutterWidth").value) || 4);
+    const detectRowBands = document.getElementById("advDetectRowBands").checked;
     const pruneEmptyCols = document.getElementById("advPruneEmptyCols").checked;
     const pruneEmptyRows = document.getElementById("advPruneEmptyRows").checked;
 
@@ -2968,6 +3145,7 @@ const AdvancedSettingsModal = (state, dispatch) => {
         maxBorderThickness,
         yTolerance,
         minGutterWidth,
+        detectRowBands,
         pruneEmptyCols,
         pruneEmptyRows,
         ocrPreprocess,
@@ -3027,6 +3205,10 @@ const AdvancedSettingsModal = (state, dispatch) => {
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Gutter Width (pt)</label>
                 <input id="advMinGutterWidth" type="number" min="1" max="30" .value=${adv.minGutterWidth} class="w-full" />
+              </div>
+              <div class="col-span-2 flex items-center justify-between pt-1">
+                <label class="text-xs" style="color: var(--text-muted);">Detect Alternate Row Background Colors (for multi-line rows)</label>
+                <input id="advDetectRowBands" type="checkbox" class="nd-switch" .checked=${adv.detectRowBands ?? true} />
               </div>
             </div>
           `))}
