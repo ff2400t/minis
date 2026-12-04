@@ -430,6 +430,11 @@ const consolidatedMetadataInitial = [];
  * @property {boolean} excludeFileNameRow
  * @property {PasswordModalState} passwordModal
  * @property {string} savedPassword
+ * @property {'home' | 'extractors' | 'texts'} activeTab
+ * @property {'all' | 'matched' | 'unmatched'} textFilter
+ * @property {string} textSearch
+ * @property {Record<string, boolean>} expandedTextFiles
+ * @property {string} extractorSearch
  */
 
 /** @type {AppState} */
@@ -446,6 +451,11 @@ const initialAppState = {
   excludeFileNameRow: true,
   passwordModal: INITIAL_MODAL_STATE,
   savedPassword: "",
+  activeTab: "home",
+  textFilter: "all",
+  textSearch: "",
+  expandedTextFiles: {},
+  extractorSearch: "",
 };
 
 /**
@@ -482,6 +492,22 @@ function appReducer(state, action) {
       };
     case "SET_SAVED_PASSWORD":
       return { ...state, savedPassword: action.payload };
+    case "SET_ACTIVE_TAB":
+      return { ...state, activeTab: action.payload };
+    case "SET_TEXT_FILTER":
+      return { ...state, textFilter: action.payload };
+    case "SET_TEXT_SEARCH":
+      return { ...state, textSearch: action.payload };
+    case "TOGGLE_TEXT_ACCORDION":
+      return {
+        ...state,
+        expandedTextFiles: {
+          ...state.expandedTextFiles,
+          [action.payload]: !state.expandedTextFiles[action.payload],
+        },
+      };
+    case "SET_EXTRACTOR_SEARCH":
+      return { ...state, extractorSearch: action.payload };
 
     // Compound actions
     case "FINALIZE_PROCESSING":
@@ -505,6 +531,149 @@ function appReducer(state, action) {
     default:
       return state;
   }
+}
+
+/**
+ * Parse already-extracted PDF raw text using the active parser configuration.
+ * Shared by initial file processing and in-memory re-parsing when extractors change.
+ *
+ * @param {string} rawText
+ * @param {string} fileName
+ * @param {Parser[]} allParsers
+ * @param {string} selectedParser
+ * @param {string} oneShotRegex
+ * @param {boolean} oneShotGlobal
+ * @returns {{ doc: Docs, metadataEntries: DocMetadata[], matched: boolean }}
+ */
+function parseDocumentText(
+  rawText,
+  fileName,
+  allParsers,
+  selectedParser,
+  oneShotRegex,
+  oneShotGlobal,
+) {
+  /** @type {import("./data-extractor.js").ParserResult} */
+  let parsedData = { headers: [], rows: [], metadataFields: {} };
+  let docType = "Unknown";
+  const cleanCheckText = rawText.replace(/\s+/g, " ");
+  /** @type {DocMetadata[]} */
+  const metadataEntries = [];
+  let parserFound = false;
+
+  if (selectedParser === "one-shot") {
+    docType = "One-shot Regex";
+    if (!oneShotRegex || oneShotRegex.trim() === "") {
+      throw new Error("One-shot Regex is empty. Please enter a valid regex.");
+    }
+    try {
+      let metaRx, tableRx;
+      if (oneShotGlobal) {
+        tableRx = new RegExp(oneShotRegex, "g");
+        const matches = [...rawText.matchAll(tableRx)];
+        matches.forEach((m) => {
+          /** @type {StringMap} */
+          let fields = {};
+          if (m.groups && Object.keys(m.groups).length > 0) {
+            fields = m.groups;
+          } else if (m.length > 1) {
+            m.slice(1).forEach((val, i) => {
+              fields[`Group ${i + 1}`] = val ? val.trim() : "";
+            });
+          } else {
+            fields["Match"] = m[0] ? m[0].trim() : "";
+          }
+
+          if (Object.keys(fields).length > 0) {
+            metadataEntries.push({ fileName, docType, fields });
+          }
+        });
+      } else {
+        metaRx = new RegExp(oneShotRegex, "s");
+      }
+
+      parsedData = generalDocumentParser(rawText, metaRx, tableRx, docType);
+      parserFound = true;
+    } catch (e) {
+      console.error("One-shot Regex Error:", e);
+      throw new Error(
+        `Invalid One-shot Regex: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  } else {
+    for (
+      const { name, matches, metadata, table, func = generalDocumentParser }
+        of allParsers
+    ) {
+      let isMatch = false;
+      if (selectedParser === "auto") {
+        isMatch = matches.every((s) =>
+          cleanCheckText.toLowerCase().includes(s.toLowerCase())
+        );
+      } else {
+        isMatch = name === selectedParser;
+      }
+
+      if (isMatch) {
+        docType = name;
+        const effectiveMetaRx = typeof metadata === "string"
+          ? new RegExp(metadata, "s")
+          : metadata;
+        const effectiveTableRx = typeof table === "string"
+          ? new RegExp(table, "g")
+          : table;
+
+        const temp = func(rawText, effectiveMetaRx, effectiveTableRx, name);
+        if (temp === undefined) break;
+        parsedData = temp;
+        parserFound = true;
+        break;
+      }
+    }
+  }
+
+  if (parserFound) {
+    if (
+      parsedData.metadataFields &&
+      Object.keys(parsedData.metadataFields).length > 0
+    ) {
+      metadataEntries.push({
+        fileName,
+        docType,
+        fields: parsedData.metadataFields,
+      });
+    }
+
+    return {
+      matched: true,
+      metadataEntries,
+      doc: {
+        fileName,
+        docType,
+        metadata: parsedData.metadataFields,
+        headers: parsedData.headers,
+        rows: parsedData.rows,
+        text: "",
+        rawText,
+        status: "success",
+      },
+    };
+  }
+
+  return {
+    matched: false,
+    metadataEntries: [],
+    doc: {
+      fileName,
+      docType: "FAILED",
+      metadata: parsedData.metadataFields,
+      headers: [],
+      rows: [],
+      text: "Error: Document type unknown. Data not extracted.",
+      rawText,
+      status: "error",
+    },
+  };
 }
 
 class FileProcessor {
@@ -653,123 +822,19 @@ class FileProcessor {
     let rawText = await extractAllPdfText(file, password);
     rawText = rawText.replace(/   /g, " ");
 
-    /** @type {import("./data-extractor.js").ParserResult} */
-    let parsedData = { headers: [], rows: [], metadataFields: {} };
-    let docType = "Unknown";
-    const cleanCheckText = rawText.replace(/\s+/g, " ");
+    const result = parseDocumentText(
+      rawText,
+      file.name,
+      this.allParsers,
+      this.selectedParser,
+      this.oneShotRegex,
+      this.oneShotGlobal,
+    );
 
-    let parserFound = false;
+    this.tempMetadata.push(...result.metadataEntries);
+    this.tempDocuments.push(result.doc);
 
-    if (this.selectedParser === "one-shot") {
-      docType = "One-shot Regex";
-      if (!this.oneShotRegex || this.oneShotRegex.trim() === "") {
-        throw new Error("One-shot Regex is empty. Please enter a valid regex.");
-      }
-      try {
-        let metaRx, tableRx;
-        if (this.oneShotGlobal) {
-          tableRx = new RegExp(this.oneShotRegex, "g");
-          const matches = [...rawText.matchAll(tableRx)];
-
-          // Treat each match as a metadata entry for consolidation
-          matches.forEach((m) => {
-            let fields = {};
-            if (m.groups && Object.keys(m.groups).length > 0) {
-              fields = m.groups;
-            } else if (m.length > 1) {
-              // Use positional groups if no named groups
-              m.slice(1).forEach((val, i) => {
-                fields[`Group ${i + 1}`] = val ? val.trim() : "";
-              });
-            } else {
-              // Use the whole match if no groups at all
-              fields["Match"] = m[0] ? m[0].trim() : "";
-            }
-
-            if (Object.keys(fields).length > 0) {
-              this.tempMetadata.push({
-                fileName: file.name,
-                docType: docType,
-                fields: fields,
-              });
-            }
-          });
-        } else {
-          metaRx = new RegExp(this.oneShotRegex, "s");
-        }
-
-        parsedData = generalDocumentParser(rawText, metaRx, tableRx, docType);
-        parserFound = true;
-      } catch (e) {
-        console.error("One-shot Regex Error:", e);
-        throw new Error(`Invalid One-shot Regex: ${e instanceof Error ? e.message : String(e)}`);
-      }
-    } else {
-      for (
-        const { name, matches, metadata, table, func = generalDocumentParser }
-          of this.allParsers
-      ) {
-        let isMatch = false;
-        if (this.selectedParser === "auto") {
-          isMatch = matches.every((s) =>
-            cleanCheckText.toLowerCase().includes(s.toLowerCase())
-          );
-        } else {
-          isMatch = name === this.selectedParser;
-        }
-
-        if (isMatch) {
-          docType = name;
-          let effectiveMetaRx = typeof metadata === "string"
-            ? new RegExp(metadata, "s")
-            : metadata;
-          let effectiveTableRx = typeof table === "string"
-            ? new RegExp(table, "g")
-            : table;
-
-          let temp = func(rawText, effectiveMetaRx, effectiveTableRx, name);
-          if (temp === undefined) break;
-          parsedData = temp;
-          console.debug(JSON.stringify(parsedData));
-          parserFound = true;
-          break;
-        }
-      }
-    }
-
-    if (parserFound) {
-      if (
-        parsedData.metadataFields &&
-        Object.keys(parsedData.metadataFields).length > 0
-      ) {
-        this.tempMetadata.push({
-          fileName: file.name,
-          docType: docType,
-          fields: parsedData.metadataFields,
-        });
-      }
-
-      this.tempDocuments.push({
-        fileName: file.name,
-        docType: docType,
-        metadata: parsedData.metadataFields,
-        headers: parsedData.headers,
-        rows: parsedData.rows,
-        text: "",
-        rawText,
-        status: "success",
-      });
-    } else {
-      this.tempDocuments.push({
-        fileName: file.name,
-        docType: "FAILED",
-        metadata: parsedData.metadataFields,
-        headers: [],
-        rows: [],
-        text: `Error: Document type unknown. Data not extracted.`,
-        rawText,
-        status: "error",
-      });
+    if (!result.matched) {
       throw new Error("Document type unknown. Data not extracted.");
     }
   }
@@ -928,6 +993,11 @@ function App() {
     excludeFileNameRow,
     passwordModal,
     savedPassword,
+    activeTab,
+    textFilter,
+    textSearch,
+    expandedTextFiles,
+    extractorSearch,
   } = appState;
 
   // File Processor Instance
@@ -1020,6 +1090,7 @@ function App() {
 
     dispatchParser({ type: "UPDATE_PARSERS", payload: newParserList });
     dispatchParser({ type: "CLOSE_FORM", payload: undefined });
+    reparseLoadedDocuments(newParserList);
     dispatchApp({
       type: "SET_STATUS",
       payload: {
@@ -1034,6 +1105,7 @@ function App() {
     const current = [...customParsers];
     current.splice(index, 1);
     dispatchParser({ type: "UPDATE_PARSERS", payload: current });
+    reparseLoadedDocuments(current);
     dispatchApp({
       type: "SET_STATUS",
       payload: { message: `Custom parser "${name}" removed.`, type: "info" },
@@ -1195,49 +1267,292 @@ function App() {
     });
   };
 
+  /**
+   * Re-runs extraction over already-loaded documents' rawText without re-reading PDFs.
+   * @param {Parser[]} [overrideCustomParsers]
+   */
+  const reparseLoadedDocuments = (overrideCustomParsers) => {
+    if (!documents || documents.length === 0) return;
+
+    const effectiveCustom = overrideCustomParsers ?? customParsers;
+    const effectiveAllParsers = [
+      ...effectiveCustom.map((/** @type {Parser} */ p) => ({
+        ...p,
+        name: p.name + " (Custom)",
+      })),
+      ...BUILT_IN_PARSERS,
+    ];
+
+    /** @type {Docs[]} */
+    const nextDocs = [];
+    /** @type {DocMetadata[]} */
+    const nextMeta = [];
+    let matchedCount = 0;
+
+    for (const doc of documents) {
+      if (doc.status === "skipped") {
+        nextDocs.push(doc);
+        continue;
+      }
+      try {
+        const res = parseDocumentText(
+          doc.rawText || "",
+          doc.fileName,
+          effectiveAllParsers,
+          selectedParser,
+          oneShotRegex,
+          oneShotGlobal,
+        );
+        nextDocs.push(res.doc);
+        nextMeta.push(...res.metadataEntries);
+        if (res.matched) matchedCount++;
+      } catch (err) {
+        nextDocs.push({
+          ...doc,
+          docType: "FAILED",
+          metadata: {},
+          headers: [],
+          rows: [],
+          text: err instanceof Error ? err.message : String(err),
+          status: "error",
+        });
+      }
+    }
+
+    dispatchApp({
+      type: "FINALIZE_PROCESSING",
+      payload: {
+        documents: nextDocs,
+        consolidatedMetadata: nextMeta,
+        status: {
+          message: `Re-extracted ${matchedCount} of ${nextDocs.length} loaded file(s).`,
+          type: matchedCount > 0 ? "success" : "info",
+        },
+      },
+    });
+  };
+
+  /** @param {Parser} parser */
+  const cloneBuiltInParser = (parser) => {
+    const baseName = `${parser.name} Copy`;
+    let candidateName = baseName;
+    let counter = 2;
+    while (customParsers.some((p) => p.name === candidateName)) {
+      candidateName = `${baseName} ${counter++}`;
+    }
+
+    const cloned = {
+      name: candidateName,
+      matches: [...(parser.matches || [])],
+      metadata: parser.metadata instanceof RegExp ? parser.metadata.source : (parser.metadata || ""),
+      table: parser.table instanceof RegExp ? parser.table.source : (parser.table || ""),
+    };
+
+    const nextList = [...customParsers, cloned];
+    dispatchParser({ type: "UPDATE_PARSERS", payload: nextList });
+    dispatchApp({
+      type: "SET_STATUS",
+      payload: { message: `Cloned "${parser.name}" to "${candidateName}".`, type: "success" },
+    });
+  };
+
+  const exportCustomParsersJson = () => {
+    const json = JSON.stringify(customParsers, null, 2);
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "custom-extractors.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  /** @param {File} file */
+  const importCustomParsersJson = async (file) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      if (!Array.isArray(parsed)) throw new Error("Expected a JSON array of extractors.");
+      const valid = parsed.filter((p) => p && typeof p.name === "string" && Array.isArray(p.matches));
+      if (valid.length === 0) throw new Error("No valid extractor entries found.");
+
+      const merged = [...customParsers];
+      for (const item of valid) {
+        const idx = merged.findIndex((p) => p.name === item.name);
+        if (idx !== -1) merged[idx] = item;
+        else merged.push(item);
+      }
+      dispatchParser({ type: "UPDATE_PARSERS", payload: merged });
+      reparseLoadedDocuments(merged);
+      dispatchApp({
+        type: "SET_STATUS",
+        payload: { message: `Imported ${valid.length} custom extractor(s).`, type: "success" },
+      });
+    } catch (err) {
+      dispatchApp({
+        type: "SET_STATUS",
+        payload: {
+          message: `Import failed: ${err instanceof Error ? err.message : String(err)}`,
+          type: "error",
+        },
+      });
+    }
+  };
+
+  /** @param {Docs} doc */
+  const copyFileText = (doc) => {
+    navigator.clipboard.writeText(doc.rawText || "").then(() => {
+      dispatchApp({
+        type: "SET_STATUS",
+        payload: { message: `Copied text from "${doc.fileName}"!`, type: "success" },
+      });
+      setTimeout(
+        () => dispatchApp({ type: "SET_STATUS", payload: { message: "", type: "" } }),
+        2500,
+      );
+    });
+  };
+
+  /** @param {Docs} doc */
+  const downloadFileText = (doc) => {
+    const baseName = doc.fileName.replace(/\.pdf$/i, "");
+    const blob = new Blob([doc.rawText || ""], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${baseName}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const matchedCount = documents.filter((d) => d.status === "success").length;
+  const unmatchedCount = documents.filter((d) => d.status !== "success").length;
+
   // --- Main Render Function (Lit-HTML Template) ---
   return html`
     <app-layout title="Universal Data Extractor">
-      <div class="relative">
-        ${renderParserForm(
-          customParsers,
-          dispatchParser,
-          removeCustomParser,
-          addCustomParser,
-          isParserFormVisible,
-          selectedParser,
-        )}
-        
-        ${renderControls(selectedParser, oneShotRegex, oneShotGlobal, dispatchParser, allParsers)}
-
-        ${adwGroup("Input", adwCard(html`
-          <div class="p-4">
-            <drop-zone @file-selected="${(/** @type {CustomEvent} */ e) => {
-              processFiles(e.detail);
-            }}"></drop-zone>
-          </div>
-        `))}
+      <div class="relative space-y-6">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          ${adwSegmentedControl([
+            {
+              label: "📊 Data & Tables",
+              active: activeTab === "home",
+              onClick: () => dispatchApp({ type: "SET_ACTIVE_TAB", payload: "home" }),
+            },
+            {
+              label: `🛠️ Extractors (${allParsers.length})`,
+              active: activeTab === "extractors",
+              onClick: () => dispatchApp({ type: "SET_ACTIVE_TAB", payload: "extractors" }),
+            },
+            {
+              label: `📄 Extracted Text (${documents.length})`,
+              active: activeTab === "texts",
+              onClick: () => dispatchApp({ type: "SET_ACTIVE_TAB", payload: "texts" }),
+            },
+          ], "100%")}
+        </div>
 
         ${renderStatus(status)}
 
-        ${when(
-          isResultVisible,
-          () =>
-            renderResults(
-              isTableVisible,
-              dispatchApp,
-              isConsolidatedVisible,
-              consolidatedTables,
-              copyTable,
-              isResultVisible,
-              documents,
-              inlineMetadata,
-              isRawTextVisible,
-              selectedParser,
-              excludeRepeatHeaders,
-              excludeFileNameRow,
-              copyOptimized,
-            ),
+        ${when(activeTab === "home", () => html`
+          ${renderControls(
+            selectedParser,
+            oneShotRegex,
+            oneShotGlobal,
+            dispatchParser,
+            allParsers,
+            documents.length > 0 ? () => reparseLoadedDocuments() : null,
+          )}
+
+          ${adwGroup("Input", adwCard(html`
+            <div class="p-4">
+              <drop-zone @file-selected="${(/** @type {CustomEvent} */ e) => {
+                processFiles(e.detail);
+              }}"></drop-zone>
+            </div>
+          `))}
+
+          ${when(documents.length > 0, () => html`
+            <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+              <div class="flex items-center gap-2 text-xs">
+                <button
+                  class="btn btn-flat btn-sm text-green-700"
+                  @click=${() => {
+                    dispatchApp({ type: "SET_TEXT_FILTER", payload: "matched" });
+                    dispatchApp({ type: "SET_ACTIVE_TAB", payload: "texts" });
+                  }}
+                >
+                  ✓ ${matchedCount} Matched
+                </button>
+                <button
+                  class="btn btn-flat btn-sm ${unmatchedCount > 0 ? "text-amber-700" : "text-slate-500"}"
+                  @click=${() => {
+                    dispatchApp({ type: "SET_TEXT_FILTER", payload: "unmatched" });
+                    dispatchApp({ type: "SET_ACTIVE_TAB", payload: "texts" });
+                  }}
+                >
+                  ⚠ ${unmatchedCount} Unmatched
+                </button>
+              </div>
+              <button
+                class="btn btn-secondary btn-sm"
+                @click=${() => reparseLoadedDocuments()}
+              >
+                ↻ Re-run Extractors
+              </button>
+            </div>
+          `)}
+
+          ${when(
+            isResultVisible,
+            () =>
+              renderResults(
+                isTableVisible,
+                dispatchApp,
+                isConsolidatedVisible,
+                consolidatedTables,
+                copyTable,
+                isResultVisible,
+                documents,
+                inlineMetadata,
+                isRawTextVisible,
+                selectedParser,
+                excludeRepeatHeaders,
+                excludeFileNameRow,
+                copyOptimized,
+              ),
+          )}
+        `)}
+
+        ${when(activeTab === "extractors", () =>
+          renderExtractorsTab(
+            customParsers,
+            dispatchParser,
+            removeCustomParser,
+            addCustomParser,
+            isParserFormVisible,
+            expandedParsers,
+            extractorSearch,
+            dispatchApp,
+            documents,
+            cloneBuiltInParser,
+            exportCustomParsersJson,
+            importCustomParsersJson,
+            () => reparseLoadedDocuments(),
+          )
+        )}
+
+        ${when(activeTab === "texts", () =>
+          renderExtractedTextsTab(
+            documents,
+            textFilter,
+            textSearch,
+            expandedTextFiles,
+            dispatchApp,
+            copyFileText,
+            downloadFileText,
+            () => dispatchApp({ type: "SET_ACTIVE_TAB", payload: "home" }),
+          )
         )}
       </div>
 
@@ -1353,14 +1668,34 @@ function renderStatus(status) {
  * @param {(arg0: { type: string; payload: any; }) => void} dispatchParser
  * @param {any[]} allParsers
  */
-function renderControls(selectedParser, oneShotRegex, oneShotGlobal, dispatchParser, allParsers) {
+function renderControls(
+  selectedParser,
+  oneShotRegex,
+  oneShotGlobal,
+  dispatchParser,
+  allParsers,
+  onRerun = null,
+) {
   const isOneShot = selectedParser === "one-shot";
   
   return adwGroup("Extraction Mode", adwCard(html`
-    ${adwRow("Mode Selection", "Choose between automatic detection or manual regex.", adwSegmentedControl([
-      { label: "Standard", active: !isOneShot, onClick: () => dispatchParser({ type: "SET_SELECTED_PARSER", payload: "auto" }) },
-      { label: "One-shot", active: isOneShot, onClick: () => dispatchParser({ type: "SET_SELECTED_PARSER", payload: "one-shot" }) }
-    ], "240px"))}
+    ${adwRow(
+      "One-shot Regex Mode",
+      "Use a single ad-hoc regex instead of built-in or custom extractors.",
+      html`
+        <input
+          type="checkbox"
+          class="nd-switch"
+          .checked=${isOneShot}
+          @change=${(/** @type {Event} */ e) =>
+            dispatchParser({
+              type: "SET_SELECTED_PARSER",
+              // @ts-ignore
+              payload: e.target.checked ? "one-shot" : "auto",
+            })}
+        />
+      `,
+    )}
 
     ${when(!isOneShot, () => html`
       ${adwRow("Specific Parser", "Select a specific parser if auto-detect fails.", html`
@@ -1383,17 +1718,6 @@ function renderControls(selectedParser, oneShotRegex, oneShotGlobal, dispatchPar
           )}
         </select>
       `)}
-      <div class="adw-row">
-        <div class="adw-row-content text-center">
-          <button
-            @click="${() =>
-              dispatchParser({ type: "TOGGLE_LIST_MODAL", payload: true })}"
-            class="btn btn-flat w-full"
-          >
-            <span>ℹ️ Show Available Parsers</span>
-          </button>
-        </div>
-      </div>
     `)}
 
     ${when(isOneShot, () => html`
@@ -1401,38 +1725,44 @@ function renderControls(selectedParser, oneShotRegex, oneShotGlobal, dispatchPar
         <label class="block text-sm font-bold text-blue-800 mb-2 flex items-center gap-2">
           <span>⚡ One-shot Regex (Global Table Match)</span>
         </label>
-        <div class="flex gap-2 items-stretch">
-          <input
-            type="text"
-            class="flex-grow border-2 border-blue-300 rounded-lg p-3 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-mono text-sm shadow-sm"
-            placeholder="(?<Date>\\d{2}/\\d{2}/\\d{4})\\s+(?<Amt>[\\d,]+\\.\\d{2})"
-            .value="${oneShotRegex}"
-            @input="${(/** @type {Event} */ e) =>
-              dispatchParser({
-                type: "SET_ONE_SHOT_REGEX",
-                // @ts-ignore
-                payload: e.target.value,
-              })}"
-          />
-          <button
-            @click="${() => dispatchParser({ type: "SET_ONE_SHOT_GLOBAL", payload: !oneShotGlobal })}"
-            class="btn ${oneShotGlobal ? "btn-primary" : "btn-secondary"}"
-            title="Toggle Global Mode (/g flag) for table extraction"
-            style="min-width: 3.5rem;"
-          >
-            /g
-          </button>
-        </div>
-        <div class="flex justify-between mt-2">
+        <input
+          type="text"
+          class="w-full border-2 border-blue-300 rounded-lg p-3 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-mono text-sm shadow-sm"
+          placeholder="(?<Date>\\d{2}/\\d{2}/\\d{4})\\s+(?<Amt>[\\d,]+\\.\\d{2})"
+          .value="${oneShotRegex}"
+          @input="${(/** @type {Event} */ e) =>
+            dispatchParser({
+              type: "SET_ONE_SHOT_REGEX",
+              // @ts-ignore
+              payload: e.target.value,
+            })}"
+        />
+        <div class="flex flex-wrap items-center justify-between gap-3 mt-2">
           <p class="text-xs text-blue-700">
             Use <strong>(?&lt;Name&gt;...)</strong> groups to define columns. ${oneShotGlobal ? "Extracts multiple matches." : "Extracts first match."}
           </p>
-          <button 
-            @click="${() => dispatchParser({ type: "SET_ONE_SHOT_REGEX", payload: "" })}"
-            class="text-xs text-blue-600 hover:text-blue-800 font-semibold"
-          >
-            Clear
-          </button>
+          <div class="flex items-center gap-3">
+            <label class="flex items-center gap-1.5 text-xs font-semibold text-blue-800 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                class="rounded border-blue-300 text-blue-600 focus:ring-blue-500"
+                .checked=${oneShotGlobal}
+                @change=${(/** @type {Event} */ e) =>
+                  dispatchParser({
+                    type: "SET_ONE_SHOT_GLOBAL",
+                    // @ts-ignore
+                    payload: e.target.checked,
+                  })}
+              />
+              <span>Global (/g)</span>
+            </label>
+            <button
+              @click="${() => dispatchParser({ type: "SET_ONE_SHOT_REGEX", payload: "" })}"
+              class="text-xs text-blue-600 hover:text-blue-800 font-semibold"
+            >
+              Clear
+            </button>
+          </div>
         </div>
       </div>
     `)}
@@ -1507,55 +1837,431 @@ function renderResults(
         // @ts-ignore
         () => renderConsolidatedSummary(consolidatedTables, copyTable),
       )}
+    `)}
+  `;
+}
 
-      <!-- Raw Text Display -->
-      <div class="mt-8">
-        ${adwGroup("Debugging", adwCard(html`
-          <div 
-            class="adw-row cursor-pointer hover:bg-black/5 transition"
-            @click="${() =>
+/**
+ * Counts how many loaded documents match a parser's `matches` keywords.
+ * @param {Parser} parser
+ * @param {Docs[]} documents
+ * @returns {number}
+ */
+function countParserMatches(parser, documents) {
+  if (!documents || documents.length === 0) return 0;
+  const keywords = parser.matches || [];
+  let count = 0;
+  for (const doc of documents) {
+    const cleanText = (doc.rawText || "").replace(/\s+/g, " ").toLowerCase();
+    if (keywords.length > 0 && keywords.every((k) => cleanText.includes(k.toLowerCase()))) {
+      count++;
+    }
+  }
+  return count;
+}
+
+/**
+ * Tab 2: Available & Custom Extractors
+ * @param {Parser[]} customParsers
+ * @param {(action: { type: string; payload?: any }) => void} dispatchParser
+ * @param {(index: number) => void} removeCustomParser
+ * @param {(configText: string) => void} addCustomParser
+ * @param {boolean} isParserFormVisible
+ * @param {Record<string, boolean>} expandedParsers
+ * @param {string} extractorSearch
+ * @param {(action: { type: string; payload?: any }) => void} dispatchApp
+ * @param {Docs[]} documents
+ * @param {(parser: Parser) => void} cloneBuiltInParser
+ * @param {() => void} exportCustomParsersJson
+ * @param {(file: File) => void} importCustomParsersJson
+ * @param {() => void} onRerun
+ */
+function renderExtractorsTab(
+  customParsers,
+  dispatchParser,
+  removeCustomParser,
+  addCustomParser,
+  isParserFormVisible,
+  expandedParsers,
+  extractorSearch,
+  dispatchApp,
+  documents,
+  cloneBuiltInParser,
+  exportCustomParsersJson,
+  importCustomParsersJson,
+  onRerun,
+) {
+  const q = (extractorSearch || "").trim().toLowerCase();
+  const matchesSearch = (/** @type {Parser} */ p) =>
+    !q ||
+    p.name.toLowerCase().includes(q) ||
+    (p.matches || []).some((m) => m.toLowerCase().includes(q));
+
+  const filteredCustom = customParsers
+    .map((p, idx) => ({ parser: p, idx }))
+    .filter(({ parser }) => matchesSearch(parser));
+  const filteredBuiltIn = BUILT_IN_PARSERS
+    .map((p, idx) => ({ parser: p, idx }))
+    .filter(({ parser }) => matchesSearch(parser));
+
+  return html`
+    <div class="space-y-6">
+      ${adwGroup("Search & Actions", adwCard(html`
+        <div class="p-3 flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            class="flex-1 min-w-[200px] border rounded-lg px-3 py-1.5 text-sm"
+            placeholder="Filter extractors by name or match keyword..."
+            .value=${extractorSearch}
+            @input=${(/** @type {Event} */ e) =>
               dispatchApp({
-                type: "SET_IS_RAW_TEXT_VISIBLE",
-                payload: !isRawTextVisible,
-              })}"
+                type: "SET_EXTRACTOR_SEARCH",
+                // @ts-ignore
+                payload: e.target.value,
+              })}
+          />
+          <button
+            class="btn btn-secondary btn-sm"
+            @click=${exportCustomParsersJson}
+            ?disabled=${customParsers.length === 0}
           >
-            <div class="adw-row-content">
-              <div class="adw-row-title">Raw Extracted Text</div>
-              <div class="adw-row-subtitle">View the plain text extracted from PDFs.</div>
-            </div>
-            <span class="text-xs text-muted">${isRawTextVisible ? "Hide" : "Show"}</span>
-          </div>
+            Export JSON
+          </button>
+          <label class="btn btn-secondary btn-sm cursor-pointer">
+            <span>Import JSON</span>
+            <input
+              type="file"
+              accept="application/json,.json"
+              class="hidden"
+              @change=${(/** @type {Event} */ e) => {
+                // @ts-ignore
+                const file = e.target.files?.[0];
+                if (file) importCustomParsersJson(file);
+                // @ts-ignore
+                e.target.value = "";
+              }}
+            />
+          </label>
+          ${when(documents.length > 0, () => html`
+            <button class="btn btn-primary btn-sm" @click=${onRerun}>
+              ↻ Re-run on Loaded Files
+            </button>
+          `)}
+        </div>
+      `))}
 
-          ${when(isRawTextVisible, () =>
-            html`
-              <div class="p-4 border-t bg-black/[0.02] space-y-4">
-                ${documents.map((item) =>
-                  html`
-                    <div class="adw-card p-3 bg-white">
-                      <div class="flex justify-between items-center mb-2">
-                        <span class="font-bold text-xs text-muted"
-                        >SOURCE: ${item.fileName}</span>
+      ${renderParserForm(
+        customParsers,
+        dispatchParser,
+        removeCustomParser,
+        addCustomParser,
+        isParserFormVisible,
+        "auto",
+      )}
+
+      ${adwGroup(`Custom Extractors (${filteredCustom.length})`, adwCard(
+        filteredCustom.length === 0
+          ? html`
+              <div class="p-6 text-center text-sm text-gray-500">
+                ${customParsers.length === 0
+                  ? "No custom extractors yet. Use Custom Rules above or clone a built-in extractor below."
+                  : "No custom extractors match your filter."}
+              </div>
+            `
+          : html`
+              ${filteredCustom.map(({ parser, idx }) => {
+                const id = `custom-${idx}`;
+                const isExpanded = !!expandedParsers[id];
+                const matchCount = countParserMatches(parser, documents);
+                return html`
+                  <div class="border-b last:border-b-0 border-[var(--adw-card-border)]">
+                    <div
+                      class="adw-row cursor-pointer hover:bg-black/[0.02]"
+                      @click=${() =>
+                        dispatchParser({ type: "TOGGLE_EXPAND_PARSER", payload: id })}
+                    >
+                      <div class="adw-row-content">
+                        <div class="adw-row-title">${parser.name}</div>
+                        <div class="adw-row-subtitle">
+                          Matches: ${(parser.matches || []).join(", ")}
+                        </div>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        ${when(documents.length > 0, () =>
+                          adwBadge(`${matchCount}/${documents.length}`)
+                        )}
+                        <button
+                          class="btn btn-flat btn-sm text-red-600"
+                          @click=${(/** @type {Event} */ e) => {
+                            e.stopPropagation();
+                            removeCustomParser(idx);
+                          }}
+                        >
+                          Remove
+                        </button>
+                        <span class="text-xs text-muted">${isExpanded ? "▲" : "▼"}</span>
+                      </div>
+                    </div>
+                    ${when(isExpanded, () => html`
+                      <div class="p-3 border-t bg-black/[0.02] text-xs font-mono space-y-2 overflow-x-auto">
+                        <div>
+                          <strong class="text-purple-700">Metadata Regex:</strong>
+                          <div class="mt-0.5 text-gray-700 break-all">${parser.metadata || "N/A"}</div>
+                        </div>
+                        <div>
+                          <strong class="text-teal-700">Table Regex:</strong>
+                          <div class="mt-0.5 text-gray-700 break-all">${parser.table || "N/A"}</div>
+                        </div>
+                      </div>
+                    `)}
+                  </div>
+                `;
+              })}
+            `,
+      ))}
+
+      ${adwGroup(`Built-in Extractors (${filteredBuiltIn.length})`, adwCard(
+        filteredBuiltIn.length === 0
+          ? html`
+              <div class="p-6 text-center text-sm text-gray-500">
+                No built-in extractors match your filter.
+              </div>
+            `
+          : html`
+              ${filteredBuiltIn.map(({ parser, idx }) => {
+                const id = `builtin-${idx}`;
+                const isExpanded = !!expandedParsers[id];
+                const matchCount = countParserMatches(parser, documents);
+                return html`
+                  <div class="border-b last:border-b-0 border-[var(--adw-card-border)]">
+                    <div
+                      class="adw-row cursor-pointer hover:bg-black/[0.02]"
+                      @click=${() =>
+                        dispatchParser({ type: "TOGGLE_EXPAND_PARSER", payload: id })}
+                    >
+                      <div class="adw-row-content">
+                        <div class="adw-row-title">${parser.name}</div>
+                        <div class="adw-row-subtitle">
+                          Matches: ${(parser.matches || []).join(", ")}
+                        </div>
+                      </div>
+                      <div class="flex items-center gap-2">
+                        ${when(documents.length > 0, () =>
+                          adwBadge(`${matchCount}/${documents.length}`)
+                        )}
+                        <button
+                          class="btn btn-secondary btn-sm"
+                          title="Clone to Custom Extractors"
+                          @click=${(/** @type {Event} */ e) => {
+                            e.stopPropagation();
+                            cloneBuiltInParser(parser);
+                          }}
+                        >
+                          Clone
+                        </button>
+                        <span class="text-xs text-muted">${isExpanded ? "▲" : "▼"}</span>
+                      </div>
+                    </div>
+                    ${when(isExpanded, () => html`
+                      <div class="p-3 border-t bg-black/[0.02] text-xs font-mono space-y-2 overflow-x-auto">
+                        <div>
+                          <strong class="text-purple-700">Metadata Regex:</strong>
+                          <div class="mt-0.5 text-gray-700 break-all">
+                            ${parser.metadata ? parser.metadata.toString() : "N/A"}
+                          </div>
+                        </div>
+                        <div>
+                          <strong class="text-teal-700">Table Regex:</strong>
+                          <div class="mt-0.5 text-gray-700 break-all">
+                            ${parser.table ? parser.table.toString() : "N/A"}
+                          </div>
+                        </div>
+                      </div>
+                    `)}
+                  </div>
+                `;
+              })}
+            `,
+      ))}
+    </div>
+  `;
+}
+
+/**
+ * Tab 3: Extracted Text Files (Filterable + Accordion with 3-line resizable textarea)
+ * @param {Docs[]} documents
+ * @param {'all' | 'matched' | 'unmatched'} textFilter
+ * @param {string} textSearch
+ * @param {Record<string, boolean>} expandedTextFiles
+ * @param {(action: { type: string; payload?: any }) => void} dispatchApp
+ * @param {(doc: Docs) => void} copyFileText
+ * @param {(doc: Docs) => void} downloadFileText
+ * @param {() => void} goToHome
+ */
+function renderExtractedTextsTab(
+  documents,
+  textFilter,
+  textSearch,
+  expandedTextFiles,
+  dispatchApp,
+  copyFileText,
+  downloadFileText,
+  goToHome,
+) {
+  if (!documents || documents.length === 0) {
+    return adwGroup("Extracted Text Files", adwCard(html`
+      <div class="p-8 text-center space-y-3">
+        <p class="text-sm text-gray-500">
+          No PDFs have been processed yet. Upload files on the Data &amp; Tables tab first.
+        </p>
+        <button class="btn btn-primary btn-sm" @click=${goToHome}>
+          Go to Data &amp; Tables
+        </button>
+      </div>
+    `));
+  }
+
+  const matchedCount = documents.filter((d) => d.status === "success").length;
+  const unmatchedCount = documents.length - matchedCount;
+  const q = (textSearch || "").trim().toLowerCase();
+
+  const filteredDocs = documents
+    .map((doc, idx) => ({ doc, key: `${idx}:${doc.fileName}` }))
+    .filter(({ doc }) => {
+      if (textFilter === "matched" && doc.status !== "success") return false;
+      if (textFilter === "unmatched" && doc.status === "success") return false;
+      if (q) {
+        const inName = doc.fileName.toLowerCase().includes(q);
+        const inText = (doc.rawText || "").toLowerCase().includes(q);
+        return inName || inText;
+      }
+      return true;
+    });
+
+  return html`
+    <div class="space-y-4">
+      ${adwGroup("Filter Extracted Files", adwCard(html`
+        <div class="p-3 flex flex-wrap items-center justify-between gap-3">
+          ${adwSegmentedControl([
+            {
+              label: `All (${documents.length})`,
+              active: textFilter === "all",
+              onClick: () => dispatchApp({ type: "SET_TEXT_FILTER", payload: "all" }),
+            },
+            {
+              label: `Matched (${matchedCount})`,
+              active: textFilter === "matched",
+              onClick: () => dispatchApp({ type: "SET_TEXT_FILTER", payload: "matched" }),
+            },
+            {
+              label: `Unmatched (${unmatchedCount})`,
+              active: textFilter === "unmatched",
+              onClick: () => dispatchApp({ type: "SET_TEXT_FILTER", payload: "unmatched" }),
+            },
+          ], "330px")}
+
+          <input
+            type="text"
+            class="flex-1 min-w-[180px] border rounded-lg px-3 py-1.5 text-sm"
+            placeholder="Search filename or text..."
+            .value=${textSearch}
+            @input=${(/** @type {Event} */ e) =>
+              dispatchApp({
+                type: "SET_TEXT_SEARCH",
+                // @ts-ignore
+                payload: e.target.value,
+              })}
+          />
+        </div>
+      `))}
+
+      ${adwGroup(`Files (${filteredDocs.length})`, adwCard(
+        filteredDocs.length === 0
+          ? html`
+              <div class="p-6 text-center text-sm text-gray-500">
+                No files match the current filter.
+              </div>
+            `
+          : html`
+              ${filteredDocs.map(({ doc, key }) => {
+                const isExpanded = !!expandedTextFiles[key];
+                const isMatched = doc.status === "success";
+                return html`
+                  <div class="border-b last:border-b-0 border-[var(--adw-card-border)]">
+                    <div
+                      class="adw-row cursor-pointer hover:bg-black/[0.02]"
+                      @click=${() =>
+                        dispatchApp({ type: "TOGGLE_TEXT_ACCORDION", payload: key })}
+                    >
+                      <div class="adw-row-content">
+                        <div class="adw-row-title">${doc.fileName}</div>
+                        <div class="adw-row-subtitle">
+                          ${isMatched
+                            ? `Matched: ${doc.docType}`
+                            : doc.status === "skipped"
+                              ? "Skipped (password)"
+                              : "Unmatched — no extractor matched"}
+                        </div>
+                      </div>
+                      <div class="flex items-center gap-1.5 flex-wrap justify-end">
+                        <span
+                          class="px-2 py-0.5 text-xs font-semibold rounded-full ${isMatched
+                            ? "bg-green-100 text-green-800"
+                            : "bg-amber-100 text-amber-800"}"
+                        >
+                          ${isMatched ? "Matched" : "Unmatched"}
+                        </span>
+                        <button
+                          class="btn btn-secondary btn-sm"
+                          title="Copy extracted text"
+                          @click=${(/** @type {Event} */ e) => {
+                            e.stopPropagation();
+                            copyFileText(doc);
+                          }}
+                        >
+                          Copy
+                        </button>
+                        <button
+                          class="btn btn-secondary btn-sm"
+                          title="Download extracted text as .txt"
+                          @click=${(/** @type {Event} */ e) => {
+                            e.stopPropagation();
+                            downloadFileText(doc);
+                          }}
+                        >
+                          Download
+                        </button>
                         <a
                           href="https://regex101.com/?testString=${encodeURIComponent(
-                            item.rawText,
+                            doc.rawText || "",
                           )}"
                           target="_blank"
                           class="btn btn-flat btn-sm text-purple-600"
+                          @click=${(/** @type {Event} */ e) => e.stopPropagation()}
                         >
                           Regex101
                         </a>
+                        <span class="text-xs text-muted pl-1">${isExpanded ? "▲" : "▼"}</span>
                       </div>
-                      <pre
-                        class="bg-gray-50 p-2 rounded border text-xs overflow-auto max-h-64 font-mono"
-                      >${item.rawText}</pre>
                     </div>
-                  `
-                )}
-              </div>
-            `)}
-        `))}
-      </div>
-    `)}
+
+                    ${when(isExpanded, () => html`
+                      <div class="p-3 border-t bg-black/[0.02]">
+                        <textarea
+                          readonly
+                          rows="3"
+                          class="w-full font-mono text-xs p-2.5 rounded border bg-white resize-y"
+                          style="white-space: pre-wrap; min-height: 4.5rem;"
+                          .value=${doc.rawText || ""}
+                        ></textarea>
+                      </div>
+                    `)}
+                  </div>
+                `;
+              })}
+            `,
+      ))}
+    </div>
   `;
 }
 
