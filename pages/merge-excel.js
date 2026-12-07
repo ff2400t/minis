@@ -11,6 +11,8 @@ import {
   adwRow,
   adwSegmentedControl,
 } from "/components/ui.js";
+import { sanitizeSheetName } from "/utils/table-utils.js";
+import { workbookToBlobUrl } from "/utils/xlsx-utils.js";
 
 /**
  * Reads a File asynchronously and returns its ArrayBuffer content.
@@ -45,30 +47,11 @@ function sanitizeFilename(filename) {
  * @returns {string}
  */
 function resolveUniqueSheetName(originalSheetName, filePrefix, usedSheetNames, collisionMode) {
-  let candidate = originalSheetName.substring(0, 31) || "Sheet";
-
-  if (!usedSheetNames.has(candidate)) {
-    return candidate;
-  }
-
-  if (collisionMode === "prefix") {
-    const prefixed = `${filePrefix}_${originalSheetName}`.substring(0, 31);
-    if (!usedSheetNames.has(prefixed)) {
-      return prefixed;
-    }
-    candidate = prefixed;
-  }
-
-  let counter = 1;
-  while (counter < 500) {
-    const suffix = `_${counter++}`;
-    const base = candidate.substring(0, 31 - suffix.length);
-    const next = `${base}${suffix}`;
-    if (!usedSheetNames.has(next)) {
-      return next;
-    }
-  }
-  return candidate;
+  return sanitizeSheetName(originalSheetName, usedSheetNames, {
+    stripExt: false,
+    prefix: collisionMode === "prefix" ? filePrefix : "",
+    fallback: "Sheet",
+  });
 }
 
 function getInitialMode() {
@@ -252,13 +235,7 @@ function ExcelUnifiedApp() {
       return;
     }
 
-    const wbout = XLSX.write(outputWorkbook, {
-      bookType: "xlsx",
-      type: "array",
-      compression: true,
-      bookSST: true,
-    });
-    const url = URL.createObjectURL(new Blob([wbout], { type: "application/octet-stream" }));
+    const url = workbookToBlobUrl(outputWorkbook);
     const skippedNote = skippedSheets > 0 ? ` (${skippedSheets} empty skipped)` : "";
     dispatch({
       type: "FINISH_SHEETS",
@@ -354,13 +331,7 @@ function ExcelUnifiedApp() {
     const safeSheetName = (state.outputSheetName.trim() || "Consolidated").substring(0, 31);
     XLSX.utils.book_append_sheet(wb, ws, safeSheetName);
 
-    const wbout = XLSX.write(wb, {
-      bookType: "xlsx",
-      type: "array",
-      compression: true,
-      bookSST: true,
-    });
-    const url = URL.createObjectURL(new Blob([wbout], { type: "application/octet-stream" }));
+    const url = workbookToBlobUrl(wb);
 
     dispatch({
       type: "FINISH_CONSOLIDATE",

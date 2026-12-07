@@ -13,6 +13,13 @@ import "/components/simple-table.js";
 import "/components/status-message.js";
 import { BUILT_IN_PARSERS, generalDocumentParser } from "/data-extractor.js";
 import { adwBadge, adwCard, adwGroup, adwRow, adwSegmentedControl } from "/components/ui.js";
+import { stripExtension } from "/utils/table-utils.js";
+import {
+  copyToClipboard,
+  downloadBlob,
+  readStorageJson,
+  writeStorageJson,
+} from "/utils/browser-utils.js";
 
 // --- CONSTANTS & GLOBALS ---
 const LOCAL_STORAGE_KEY = "dataExtractorCustomParsers";
@@ -62,17 +69,9 @@ const initialParserState = {
 
 /* @returns {ParserState} */
 const parserInit = (/** @type {ParserState} */ state) => {
-  try {
-    const stored = localStorage.getItem(LOCAL_STORAGE_KEY);
-    if (stored) {
-      /** @type {Parser[]} */
-      const parsers = JSON.parse(stored);
-      if (Array.isArray(parsers)) {
-        return { ...state, customParsers: parsers };
-      }
-    }
-  } catch (e) {
-    console.error("Could not load custom parsers from localStorage:", e);
+  const parsers = readStorageJson(LOCAL_STORAGE_KEY, null);
+  if (Array.isArray(parsers)) {
+    return { ...state, customParsers: parsers };
   }
   return state;
 };
@@ -83,7 +82,7 @@ const parserInit = (/** @type {ParserState} */ state) => {
 function parserReducer(state, action) {
   switch (action.type) {
     case "UPDATE_PARSERS":
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(action.payload));
+      writeStorageJson(LOCAL_STORAGE_KEY, action.payload);
       return { ...state, customParsers: action.payload };
     case "SET_SELECTED_PARSER":
       return { ...state, selectedParser: action.payload };
@@ -1437,13 +1436,7 @@ function App() {
 
   const exportCustomParsersJson = () => {
     const json = JSON.stringify(customParsers, null, 2);
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "custom-extractors.json";
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(json, "custom-extractors.json", "application/json");
   };
 
   /** @param {File} file */
@@ -1480,7 +1473,7 @@ function App() {
 
   /** @param {Docs} doc */
   const copyFileText = (doc) => {
-    navigator.clipboard.writeText(doc.rawText || "").then(() => {
+    copyToClipboard(doc.rawText || "").then(() => {
       dispatchApp({
         type: "SET_STATUS",
         payload: { message: `Copied text from "${doc.fileName}"!`, type: "success" },
@@ -1494,14 +1487,8 @@ function App() {
 
   /** @param {Docs} doc */
   const downloadFileText = (doc) => {
-    const baseName = doc.fileName.replace(/\.pdf$/i, "");
-    const blob = new Blob([doc.rawText || ""], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${baseName}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const baseName = stripExtension(doc.fileName);
+    downloadBlob(doc.rawText || "", `${baseName}.txt`, "text/plain;charset=utf-8");
   };
 
   const matchedCount = documents.filter((d) => d.status === "success").length;

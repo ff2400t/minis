@@ -12,10 +12,23 @@ import {
   groupTextNodesWithRowBands,
 } from "./tabula-row-bands.js";
 import {
-  sanitizeSheetName,
   buildTabulaTemplateConfig,
   parseTabulaTemplateConfig,
+  mergeContinuationRows,
 } from "./tabula-utils.js";
+import {
+  stripExtension,
+  matrixToCsv,
+  matrixToTsv,
+} from "/utils/table-utils.js";
+import {
+  downloadBlob,
+  copyToClipboard,
+  readStorageJson,
+  writeStorageJson,
+  setupWindowFileDrop,
+} from "/utils/browser-utils.js";
+import { exportSheetsToXlsx } from "/utils/xlsx-utils.js";
 
 if (window.pdfjsLib) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -32,6 +45,10 @@ const DEFAULT_ADVANCED = {
   yTolerance: 6,          // pt: Vertical text clustering tolerance (Stream)
   minGutterWidth: 4,      // pt: Minimum whitespace gap between columns (Stream)
   detectRowBands: true,   // Detect alternating row background colors to group multi-line rows (Stream)
+  mergeWrappedRows: true, // Merge multi-line continuation rows lacking anchor pattern (Stream)
+  rowAnchorPattern: '',   // Regex for logical row start (empty = auto Date or Dr/Cr)
+  rowAnchorCol: 'auto',   // 'auto' or 0-based column index
+  narrationCol: 'auto',   // 'auto' or 0-based column index
   pruneEmptyCols: true,   // Automatically prune columns containing only whitespace
   pruneEmptyRows: true,   // Automatically prune rows containing only whitespace
 
@@ -49,8 +66,8 @@ const DEFAULT_ADVANCED = {
   ocrInvert: false                // invert pixels
 };
 
-const savedAdvanced = localStorage.getItem('tabula_advanced_settings');
-const initialAdvanced = savedAdvanced ? { ...DEFAULT_ADVANCED, ...JSON.parse(savedAdvanced) } : { ...DEFAULT_ADVANCED };
+const savedAdvanced = readStorageJson('tabula_advanced_settings', null);
+const initialAdvanced = savedAdvanced ? { ...DEFAULT_ADVANCED, ...savedAdvanced } : { ...DEFAULT_ADVANCED };
 
 const initialState = {
   // Document
@@ -67,6 +84,7 @@ const initialState = {
   autoMode: true,
   pruneEmptyCols: initialAdvanced.pruneEmptyCols,
   detectRowBands: initialAdvanced.detectRowBands ?? true,
+  mergeWrappedRows: initialAdvanced.mergeWrappedRows ?? true,
   showBounds: true,
   yTolerance: initialAdvanced.yTolerance,
   advanced: initialAdvanced,
@@ -131,6 +149,13 @@ function appReducer(state, action) {
         advanced: { ...state.advanced, detectRowBands: action.payload }
       };
 
+    case 'SET_MERGE_WRAPPED_ROWS':
+      return {
+        ...state,
+        mergeWrappedRows: action.payload,
+        advanced: { ...state.advanced, mergeWrappedRows: action.payload }
+      };
+
     case 'SET_SHOW_BOUNDS':
       return { ...state, showBounds: action.payload };
 
@@ -143,13 +168,14 @@ function appReducer(state, action) {
 
     case 'SET_ADVANCED_SETTINGS': {
       const nextAdv = { ...state.advanced, ...action.payload };
-      localStorage.setItem('tabula_advanced_settings', JSON.stringify(nextAdv));
+      writeStorageJson('tabula_advanced_settings', nextAdv);
       return {
         ...state,
         advanced: nextAdv,
         yTolerance: nextAdv.yTolerance ?? state.yTolerance,
         pruneEmptyCols: nextAdv.pruneEmptyCols ?? state.pruneEmptyCols,
-        detectRowBands: nextAdv.detectRowBands ?? state.detectRowBands
+        detectRowBands: nextAdv.detectRowBands ?? state.detectRowBands,
+        mergeWrappedRows: nextAdv.mergeWrappedRows ?? state.mergeWrappedRows
       };
     }
 
@@ -516,6 +542,13 @@ function parseTabulaStream(items, yTolerance = 6, area = null, userDividers = nu
   let finalMatrix = matrix;
   if (adv.pruneEmptyRows) {
     finalMatrix = finalMatrix.filter(row => row.some(cell => (cell || '').trim().length > 0));
+  }
+  if (adv.mergeWrappedRows !== false) {
+    finalMatrix = mergeContinuationRows(finalMatrix, {
+      anchorPattern: adv.rowAnchorPattern,
+      anchorCol: adv.rowAnchorCol,
+      narrationCol: adv.narrationCol,
+    });
   }
 
   return { matrix: finalMatrix, dividers, colBounds, rowBands: rowBands || [] };
@@ -1760,13 +1793,8 @@ async function runOcrEngine() {
 }
 
 // --- Export Utilities ---
-function copyText(text, format) {
-  const input = document.createElement('textarea');
-  input.value = text;
-  document.body.appendChild(input);
-  input.select();
-  document.execCommand('copy');
-  document.body.removeChild(input);
+async function copyText(text, format) {
+  await copyToClipboard(text);
   showToast(`Copied data as ${format}!`);
 }
 
@@ -1775,20 +1803,13 @@ function exportJson(data) {
 }
 
 function exportTsv(data) {
-  const tsv = data.map(r => r.map(c => (c || '').replace(/\t/g, ' ')).join('\t')).join('\n');
-  copyText(tsv, 'TSV (Ready for Excel/Sheets paste)');
+  copyText(matrixToTsv(data), 'TSV (Ready for Excel/Sheets paste)');
 }
 
 function exportCsv(data, download = false, filename = 'table.csv') {
-  const csv = data.map(r => r.map(c => `"${(c || '').replace(/"/g, '""')}"`).join(',')).join('\n');
+  const csv = matrixToCsv(data);
   if (download) {
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(csv, filename, 'text/csv;charset=utf-8;');
     showToast('Downloaded CSV file.');
   } else {
     copyText(csv, 'CSV');
@@ -1796,14 +1817,10 @@ function exportCsv(data, download = false, filename = 'table.csv') {
 }
 
 function exportXlsx(data, filename = 'table.xlsx') {
-  if (typeof XLSX === 'undefined') {
+  if (!exportSheetsToXlsx(data, filename, { defaultSheetName: 'Extracted Table' })) {
     showToast('SheetJS Excel library unavailable.', 'error');
     return;
   }
-  const ws = XLSX.utils.aoa_to_sheet(data);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'Extracted Table');
-  XLSX.writeFile(wb, filename);
   showToast('Downloaded Excel (.xlsx) workbook.');
 }
 
@@ -2087,17 +2104,9 @@ function exportBatchXlsx() {
     return;
   }
 
-  const wb = XLSX.utils.book_new();
-  const usedSheetNames = new Set();
-
-  for (const item of extracted) {
-    const sheetName = sanitizeSheetName(item.name, usedSheetNames);
-    const ws = XLSX.utils.aoa_to_sheet(item.tableData);
-    XLSX.utils.book_append_sheet(wb, ws, sheetName);
-  }
-
   const outName = `tabula_batch_${extracted.length}_sheets.xlsx`;
-  XLSX.writeFile(wb, outName);
+  const sheets = extracted.map(item => ({ name: item.name, rows: item.tableData }));
+  exportSheetsToXlsx(sheets, outName);
   showToast(`Exported ${extracted.length} sheet(s) to ${outName}.`);
 }
 
@@ -2124,14 +2133,8 @@ function exportTemplateJson() {
     return;
   }
 
-  const baseName = (s.fileName || 'tabula').replace(/\.[^/.]+$/, '');
-  const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${baseName}_tabula_template.json`;
-  a.click();
-  URL.revokeObjectURL(url);
+  const baseName = stripExtension(s.fileName || 'tabula');
+  downloadBlob(JSON.stringify(config, null, 2), `${baseName}_tabula_template.json`, 'application/json');
   showToast(`Exported crop & cut template (${baseName}_tabula_template.json).`);
 }
 
@@ -2187,51 +2190,18 @@ async function importTemplateFile(file) {
   }
 }
 
-let windowDragDepth = 0;
 let dropListenersInitialized = false;
 function setupGlobalDropListeners() {
   if (dropListenersInitialized) return;
   dropListenersInitialized = true;
 
-  const hasFiles = (e) => {
-    const types = e.dataTransfer && e.dataTransfer.types;
-    return types && Array.from(types).includes('Files');
-  };
-
-  window.addEventListener('dragenter', (e) => {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    windowDragDepth++;
-    if (!store.getState().isDraggingOver) {
-      store.dispatch({ type: 'SET_DRAG_OVER', payload: true });
-    }
-  });
-
-  window.addEventListener('dragover', (e) => {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-  });
-
-  window.addEventListener('dragleave', (e) => {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    windowDragDepth = Math.max(0, windowDragDepth - 1);
-    if (windowDragDepth === 0 && store.getState().isDraggingOver) {
-      store.dispatch({ type: 'SET_DRAG_OVER', payload: false });
-    }
-  });
-
-  window.addEventListener('drop', (e) => {
-    if (!hasFiles(e)) return;
-    e.preventDefault();
-    windowDragDepth = 0;
-    if (store.getState().isDraggingOver) {
-      store.dispatch({ type: 'SET_DRAG_OVER', payload: false });
-    }
-    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      handleUploadedFiles(e.dataTransfer.files);
-    }
+  setupWindowFileDrop({
+    onDragStateChange: (isDragging) => {
+      if (store.getState().isDraggingOver !== isDragging) {
+        store.dispatch({ type: 'SET_DRAG_OVER', payload: isDragging });
+      }
+    },
+    onFiles: (files) => handleUploadedFiles(files),
   });
 }
 
@@ -2983,6 +2953,21 @@ const UtilityPane = (state, dispatch) => html`
         `
       ) : ""}
       ${state.mode === "stream" ? adwRow(
+        "Merge Wrapped Rows",
+        "Join continuation lines into narration",
+        html`
+          <input
+            type="checkbox"
+            class="nd-switch"
+            .checked=${state.mergeWrappedRows}
+            @change=${(e) => {
+              dispatch({ type: "SET_MERGE_WRAPPED_ROWS", payload: e.target.checked });
+              runExtraction();
+            }}
+          />
+        `
+      ) : ""}
+      ${state.mode === "stream" ? adwRow(
         "Y-Gap Tolerance",
         "Row clustering (pt)",
         html`
@@ -3639,6 +3624,10 @@ const AdvancedSettingsModal = (state, dispatch) => {
     const yTolerance = Math.max(1, parseFloat(document.getElementById("advYTolerance").value) || 6);
     const minGutterWidth = Math.max(1, parseFloat(document.getElementById("advMinGutterWidth").value) || 4);
     const detectRowBands = document.getElementById("advDetectRowBands").checked;
+    const mergeWrappedRows = document.getElementById("advMergeWrappedRows").checked;
+    const rowAnchorPattern = (document.getElementById("advRowAnchorPattern").value || "").trim();
+    const rowAnchorCol = (document.getElementById("advRowAnchorCol").value || "auto").trim() || "auto";
+    const narrationCol = (document.getElementById("advNarrationCol").value || "auto").trim() || "auto";
     const pruneEmptyCols = document.getElementById("advPruneEmptyCols").checked;
     const pruneEmptyRows = document.getElementById("advPruneEmptyRows").checked;
 
@@ -3664,6 +3653,10 @@ const AdvancedSettingsModal = (state, dispatch) => {
         yTolerance,
         minGutterWidth,
         detectRowBands,
+        mergeWrappedRows,
+        rowAnchorPattern,
+        rowAnchorCol,
+        narrationCol,
         pruneEmptyCols,
         pruneEmptyRows,
         ocrPreprocess,
@@ -3727,6 +3720,22 @@ const AdvancedSettingsModal = (state, dispatch) => {
               <div class="col-span-2 flex items-center justify-between pt-1">
                 <label class="text-xs" style="color: var(--text-muted);">Detect Alternate Row Background Colors (for multi-line rows)</label>
                 <input id="advDetectRowBands" type="checkbox" class="nd-switch" .checked=${adv.detectRowBands ?? true} />
+              </div>
+              <div class="col-span-2 flex items-center justify-between pt-1">
+                <label class="text-xs" style="color: var(--text-muted);">Merge Continuation Rows (join wrapped narration lines)</label>
+                <input id="advMergeWrappedRows" type="checkbox" class="nd-switch" .checked=${adv.mergeWrappedRows ?? true} />
+              </div>
+              <div class="col-span-2">
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Row Anchor Regex (empty = auto Date / Dr|Cr)</label>
+                <input id="advRowAnchorPattern" type="text" .value=${adv.rowAnchorPattern || ""} placeholder="e.g. ^\\d{2}[-/]\\d{2}[-/]\\d{2,4} or ^(Dr|Cr)$" class="w-full font-mono text-xs" />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Anchor Col Index (0-based or auto)</label>
+                <input id="advRowAnchorCol" type="text" .value=${adv.rowAnchorCol ?? "auto"} placeholder="auto" class="w-full" />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Narration Col Index (0-based or auto)</label>
+                <input id="advNarrationCol" type="text" .value=${adv.narrationCol ?? "auto"} placeholder="auto" class="w-full" />
               </div>
             </div>
           `))}

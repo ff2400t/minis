@@ -5,6 +5,7 @@ import {
   sanitizeSheetName,
   buildTabulaTemplateConfig,
   parseTabulaTemplateConfig,
+  mergeContinuationRows,
 } from "../pages/tabula-utils.js";
 
 describe("tabula-utils: sanitizeSheetName", () => {
@@ -83,5 +84,66 @@ describe("tabula-utils: template config build & parse", () => {
     assert.throws(() => parseTabulaTemplateConfig("{bad json"), /Invalid JSON/);
     assert.throws(() => parseTabulaTemplateConfig('{"foo": 123}'), /valid Tabula/);
     assert.equal(isValidCropArea({ x1: 10, y1: 20, x2: 5, y2: 50 }), false);
+  });
+});
+
+describe("tabula-utils: mergeContinuationRows", () => {
+  it("merges multi-line continuation rows into previous row narration and removes orphans (Date anchor)", () => {
+    const input = [
+      ["Date", "Particulars", "Amount", "Balance"],
+      ["01/04/2026", "NEFT TRANSFER TO", "1,500.00", "10,000.00"],
+      ["", "ACME CORP REF 9981", "", ""],
+      ["", "INVOICE #42", "", ""],
+      ["02-04-2026", "ATM WITHDRAWAL", "500.00", "9,500.00"],
+      ["", "Closing Total", "2,000.00", "9,500.00"],
+    ];
+
+    const out = mergeContinuationRows(input);
+    assert.deepEqual(out, [
+      ["Date", "Particulars", "Amount", "Balance"],
+      ["01/04/2026", "NEFT TRANSFER TO ACME CORP REF 9981 INVOICE #42", "1,500.00", "10,000.00"],
+      ["02-04-2026", "ATM WITHDRAWAL", "500.00", "9,500.00"],
+      ["", "Closing Total", "2,000.00", "9,500.00"],
+    ]);
+  });
+
+  it("supports Dr/Cr type anchor in a non-zero column", () => {
+    const input = [
+      ["Description", "Type", "Amount"],
+      ["UPI PAYMENT", "Dr", "250.00"],
+      ["MERCHANT XYZ", "", ""],
+      ["SALARY CREDIT", "Cr", "50,000.00"],
+    ];
+
+    const out = mergeContinuationRows(input, { anchorPattern: "^(Dr|Cr)$" });
+    assert.deepEqual(out, [
+      ["Description", "Type", "Amount"],
+      ["UPI PAYMENT MERCHANT XYZ", "Dr", "250.00"],
+      ["SALARY CREDIT", "Cr", "50,000.00"],
+    ]);
+  });
+
+  it("supports custom regex patterns and leaves non-matching tables untouched", () => {
+    const txnTable = [
+      ["ID", "Details", "Amt"],
+      ["TXN-101", "Office", "120.00"],
+      ["", "Supplies", ""],
+      ["TXN-102", "Travel", "300.00"],
+    ];
+    assert.deepEqual(
+      mergeContinuationRows(txnTable, { anchorPattern: "^TXN-\\d+$" }),
+      [
+        ["ID", "Details", "Amt"],
+        ["TXN-101", "Office Supplies", "120.00"],
+        ["TXN-102", "Travel", "300.00"],
+      ],
+    );
+
+    const generic = [
+      ["Item", "Qty"],
+      ["Widget", "10"],
+      ["", "Note"],
+    ];
+    assert.deepEqual(mergeContinuationRows(generic), generic);
   });
 });

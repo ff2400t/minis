@@ -71,50 +71,7 @@ function sanitizeDividers(arr) {
   return clean.length > 0 ? clean : null;
 }
 
-/**
- * Sanitize a filename or label into a valid, unique Excel worksheet name
- * (<= 31 chars, no \ / ? * [ ] : characters, no leading/trailing apostrophes).
- * Mutates `usedNames` by adding the returned name.
- *
- * @param {string} rawName
- * @param {Set<string>} [usedNames]
- * @returns {string}
- */
-export function sanitizeSheetName(rawName, usedNames = new Set()) {
-  const withoutExt = String(rawName || "")
-    .replace(/\.(pdf|png|jpe?g|webp|xlsx?|csv)$/i, "")
-    .trim();
-
-  let base = withoutExt
-    .replace(/[\\/?*[\]:]/g, "_")
-    .replace(/^'+|'+$/g, "")
-    .trim();
-
-  if (!base) base = "Sheet";
-
-  let candidate = base.slice(0, 31).replace(/^'+|'+$/g, "") || "Sheet";
-  if (!usedNames.has(candidate)) {
-    usedNames.add(candidate);
-    return candidate;
-  }
-
-  let counter = 2;
-  while (counter < 10000) {
-    const suffix = `_${counter}`;
-    const maxBaseLen = Math.max(1, 31 - suffix.length);
-    const trimmed = base.slice(0, maxBaseLen).replace(/^'+|'+$/g, "") || "Sheet";
-    candidate = `${trimmed}${suffix}`;
-    if (!usedNames.has(candidate)) {
-      usedNames.add(candidate);
-      return candidate;
-    }
-    counter++;
-  }
-
-  const fallback = `Sheet_${Date.now()}`.slice(0, 31);
-  usedNames.add(fallback);
-  return fallback;
-}
+export { sanitizeSheetName } from "./utils/table-utils.js";
 
 /**
  * Build a portable JSON template config from current Tabula crop/cut state.
@@ -263,4 +220,180 @@ export function parseTabulaTemplateConfig(input) {
     customColumnDividers,
     pageOverrideFlags,
   };
+}
+
+const DEFAULT_DATE_ANCHOR_RX = /^\s*\d{1,2}[-/](?:\d{1,2}|[A-Za-z]{3})[-/]\d{2,4}\b/;
+const DEFAULT_TYPE_ANCHOR_RX = /^\s*(?:Dr\.?|Cr\.?)\s*$/i;
+const MONETARY_VALUE_RX = /^\s*[-+₹$€£]?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2,4})\s*(?:Dr\.?|Cr\.?)?\s*$|^\s*[₹$€£]\s*[\d,]+(?:\.\d{1,4})?\s*$/i;
+
+/**
+ * Resolve the anchor column index and compiled RegExp for detecting logical transaction starts.
+ * @param {string[][]} matrix
+ * @param {string|RegExp|undefined} anchorPattern
+ * @param {number|'auto'|string|undefined} anchorCol
+ * @returns {{ col: number, regex: RegExp } | null}
+ */
+function resolveAnchorSpec(matrix, anchorPattern, anchorCol) {
+  if (!Array.isArray(matrix) || matrix.length === 0) return null;
+  const numCols = Math.max(...matrix.map((r) => r.length));
+  if (numCols === 0) return null;
+
+  let customRx = null;
+  if (anchorPattern instanceof RegExp) {
+    customRx = anchorPattern;
+  } else if (typeof anchorPattern === "string" && anchorPattern.trim().length > 0) {
+    try {
+      customRx = new RegExp(anchorPattern.trim());
+    } catch {
+      return null;
+    }
+  }
+
+  const explicitCol =
+    typeof anchorCol === "number" && Number.isInteger(anchorCol) && anchorCol >= 0 && anchorCol < numCols
+      ? anchorCol
+      : (typeof anchorCol === "string" && anchorCol !== "auto" && /^\d+$/.test(anchorCol.trim())
+          ? Math.min(numCols - 1, parseInt(anchorCol.trim(), 10))
+          : null);
+
+  const candidates = customRx ? [customRx] : [DEFAULT_DATE_ANCHOR_RX, DEFAULT_TYPE_ANCHOR_RX];
+  const colsToCheck = explicitCol !== null ? [explicitCol] : Array.from({ length: numCols }, (_, i) => i);
+
+  let best = null;
+  for (const rx of candidates) {
+    for (const col of colsToCheck) {
+      let hits = 0;
+      for (let r = 0; r < matrix.length; r++) {
+        const cell = (matrix[r][col] || "").trim();
+        if (cell && rx.test(cell)) hits++;
+      }
+      if (hits > 0 && (!best || hits > best.hits)) {
+        best = { col, regex: rx, hits };
+      }
+    }
+  }
+
+  return best ? { col: best.col, regex: best.regex } : null;
+}
+
+/**
+ * Determine which column holds the narration/description text to receive merged continuation lines.
+ * @param {string[][]} matrix
+ * @param {number} anchorCol
+ * @param {RegExp} anchorRx
+ * @param {number|'auto'|string|undefined} narrationCol
+ * @returns {number}
+ */
+function resolveNarrationCol(matrix, anchorCol, anchorRx, narrationCol) {
+  const numCols = Math.max(...matrix.map((r) => r.length));
+  if (typeof narrationCol === "number" && Number.isInteger(narrationCol) && narrationCol >= 0 && narrationCol < numCols) {
+    return narrationCol;
+  }
+  if (typeof narrationCol === "string" && narrationCol !== "auto" && /^\d+$/.test(narrationCol.trim())) {
+    const parsed = parseInt(narrationCol.trim(), 10);
+    if (parsed >= 0 && parsed < numCols) return parsed;
+  }
+
+  // Score columns on non-anchor rows (after the first anchor row) and non-numeric text length
+  const contColCounts = new Array(numCols).fill(0);
+  const textLenScores = new Array(numCols).fill(0);
+  let seenAnchor = false;
+
+  for (const row of matrix) {
+    const anchorVal = (row[anchorCol] || "").trim();
+    const isAnchor = anchorVal.length > 0 && anchorRx.test(anchorVal);
+    if (isAnchor) seenAnchor = true;
+
+    for (let c = 0; c < numCols; c++) {
+      if (c === anchorCol) continue;
+      const val = (row[c] || "").trim();
+      if (!val) continue;
+      if (seenAnchor && !isAnchor && !MONETARY_VALUE_RX.test(val)) {
+        contColCounts[c] += 1;
+      }
+      if (!MONETARY_VALUE_RX.test(val)) {
+        textLenScores[c] += val.length;
+      }
+    }
+  }
+
+  let bestCol = -1;
+  let bestScore = -1;
+  for (let c = 0; c < numCols; c++) {
+    if (c === anchorCol) continue;
+    const score = contColCounts[c] * 1000 + textLenScores[c];
+    if (score > bestScore) {
+      bestScore = score;
+      bestCol = c;
+    }
+  }
+
+  if (bestCol !== -1) return bestCol;
+  return anchorCol === 0 && numCols > 1 ? 1 : 0;
+}
+
+/**
+ * Merge multi-line continuation rows in a Stream-parsed table matrix into the
+ * preceding logical transaction row and remove orphaned continuation rows.
+ *
+ * @param {string[][]} matrix
+ * @param {Object} [options]
+ * @param {string|RegExp} [options.anchorPattern] - Regex identifying a new logical row (default: auto Date or Dr/Cr)
+ * @param {number|'auto'|string} [options.anchorCol='auto'] - 0-based anchor column index or 'auto'
+ * @param {number|'auto'|string} [options.narrationCol='auto'] - 0-based narration column index or 'auto'
+ * @returns {string[][]}
+ */
+export function mergeContinuationRows(matrix, options = {}) {
+  if (!Array.isArray(matrix) || matrix.length <= 1) return matrix || [];
+
+  const anchorSpec = resolveAnchorSpec(matrix, options.anchorPattern, options.anchorCol);
+  if (!anchorSpec) return matrix;
+
+  const { col: anchorCol, regex: anchorRx } = anchorSpec;
+  const narCol = resolveNarrationCol(matrix, anchorCol, anchorRx, options.narrationCol);
+
+  const merged = [];
+  let hasSeenAnchor = false;
+
+  for (const rawRow of matrix) {
+    const row = [...rawRow];
+    const anchorVal = (row[anchorCol] || "").trim();
+    const isAnchorRow = anchorVal.length > 0 && anchorRx.test(anchorVal);
+
+    if (isAnchorRow) {
+      hasSeenAnchor = true;
+      merged.push(row);
+      continue;
+    }
+
+    // Preserve header/title rows before the first logical transaction row starts
+    if (!hasSeenAnchor || merged.length === 0) {
+      merged.push(row);
+      continue;
+    }
+
+    // Check if this row carries main numeric/monetary values in non-narration columns (e.g. a Total row)
+    let hasMainValue = false;
+    for (let c = 0; c < row.length; c++) {
+      if (c === narCol || c === anchorCol) continue;
+      const val = (row[c] || "").trim();
+      if (val && MONETARY_VALUE_RX.test(val)) {
+        hasMainValue = true;
+        break;
+      }
+    }
+
+    const contParts = row.map((cell) => (cell || "").trim()).filter((v) => v.length > 0);
+    if (anchorVal.length === 0 && !hasMainValue && contParts.length > 0) {
+      const prevRow = merged[merged.length - 1];
+      while (prevRow.length <= narCol) prevRow.push("");
+      const contText = contParts.join(" ");
+      prevRow[narCol] = prevRow[narCol] ? `${prevRow[narCol].trim()} ${contText}` : contText;
+      continue;
+    }
+
+    merged.push(row);
+  }
+
+  return merged;
 }

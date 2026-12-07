@@ -11,6 +11,7 @@ import {
 import "/components/drop-zone.js";
 import "/components/status-message.js";
 import "/components/batch-processor.js";
+import { copyToClipboard, downloadBlob } from "/utils/browser-utils.js";
 
 // Access libraries from the global window object
 // @ts-ignore
@@ -348,23 +349,13 @@ function useAppState() {
       }
     });
     const content = await zip.generateAsync({ type: "blob" });
-    const url = URL.createObjectURL(content);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "ocr-results.zip";
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(content, "ocr-results.zip");
   }, [state.jobs]);
 
   const downloadJob = useCallback((id) => {
     const job = state.jobs.find((j) => j.id === id);
     if (job && job.resultBlob) {
-      const url = URL.createObjectURL(job.resultBlob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = job.file.name.replace(/\.pdf$/i, "") + "-ocr.pdf";
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(job.resultBlob, job.file.name.replace(/\.pdf$/i, "") + "-ocr.pdf");
     }
   }, [state.jobs]);
 
@@ -594,7 +585,7 @@ function App() {
                             <button
                               class="btn btn-secondary !py-1.5 !px-4 !text-xs !rounded-full !font-bold"
                               @click="${(e) => {
-                                navigator.clipboard.writeText(page.text);
+                                copyToClipboard(page.text);
                                 const btn = e.target;
                                 const old = btn.textContent;
                                 btn.textContent = "Copied!";
