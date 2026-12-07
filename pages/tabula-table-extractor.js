@@ -11,6 +11,11 @@ import {
   detectRowBackgroundBands,
   groupTextNodesWithRowBands,
 } from "./tabula-row-bands.js";
+import {
+  sanitizeSheetName,
+  buildTabulaTemplateConfig,
+  parseTabulaTemplateConfig,
+} from "./tabula-utils.js";
 
 if (window.pdfjsLib) {
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -78,7 +83,12 @@ const initialState = {
   // Modals & UI
   modal: null, // null | 'info' | 'manualBounds' | 'advanced' | 'demos'
   theme: localStorage.getItem('theme') || 'dark',
-  toast: null
+  toast: null,
+  isDraggingOver: false,
+
+  // Multi-Document Batch Queue
+  batchFiles: [],
+  activeBatchId: null
 };
 
 function appReducer(state, action) {
@@ -185,6 +195,30 @@ function appReducer(state, action) {
 
     case 'SET_THEME':
       return { ...state, theme: action.payload };
+
+    case 'SET_DRAG_OVER':
+      return { ...state, isDraggingOver: action.payload };
+
+    case 'SET_BATCH_FILES':
+      return {
+        ...state,
+        batchFiles: action.payload.files || [],
+        activeBatchId: action.payload.activeId ?? state.activeBatchId
+      };
+
+    case 'SET_ACTIVE_BATCH_ID':
+      return { ...state, activeBatchId: action.payload };
+
+    case 'UPDATE_BATCH_FILE':
+      return {
+        ...state,
+        batchFiles: state.batchFiles.map(item =>
+          item.id === action.payload.id ? { ...item, ...action.payload.patch } : item
+        )
+      };
+
+    case 'CLEAR_BATCH_FILES':
+      return { ...state, batchFiles: [], activeBatchId: null };
 
     default:
       return state;
@@ -828,13 +862,16 @@ async function autoSelectMode() {
 
 // --- PDF Rendering & Workflow ---
 
-async function loadPDF(source, name = 'document.pdf') {
+async function loadPDF(source, name = 'document.pdf', options = {}) {
+  const { preserveTemplates = false } = options;
   store.dispatch({ type: 'SET_LOADING', payload: 'Loading PDF document...' });
   pageCropAreas = {};
   customColumnDividers = {};
-  globalCropArea = null;
-  globalColumnDividers = null;
   pageOverrideFlags = {};
+  if (!preserveTemplates) {
+    globalCropArea = null;
+    globalColumnDividers = null;
+  }
 
   try {
     if (!window.pdfjsLib) throw new Error('PDF.js library not loaded.');
@@ -924,93 +961,153 @@ async function renderPage(pageNum) {
   }
 }
 
+/**
+ * Shared extraction engine for both interactive single-doc viewport and sequential batch runs.
+ */
+async function extractTableFromPdfDoc(pdfDoc, opts) {
+  const {
+    mode,
+    scope,
+    currentPage = 1,
+    yTolerance = 6,
+    pruneEmptyCols = true,
+    detectRowBands = true,
+    getCropForPage,
+    getCutsForPage,
+    cachedPageItems = null,
+    ocrActive = false,
+    onProgress = null,
+  } = opts;
+
+  let combinedMatrix = [];
+  let streamFallbackCount = 0;
+  let lastStreamDividers = [];
+  let lastStreamRowBands = [];
+  let lastLatticeResult = null;
+
+  const pageIndices = scope === 'file'
+    ? Array.from({ length: pdfDoc.numPages }, (_, i) => i + 1)
+    : [Math.min(Math.max(1, currentPage), pdfDoc.numPages)];
+
+  for (const p of pageIndices) {
+    if (onProgress) onProgress(p, pdfDoc.numPages);
+    await new Promise(r => setTimeout(r, 0));
+
+    const page = await pdfDoc.getPage(p);
+    let items;
+    if (p === currentPage && cachedPageItems && cachedPageItems.length && (ocrActive || scope === 'file')) {
+      items = cachedPageItems;
+    } else if (p === currentPage && cachedPageItems && ocrActive) {
+      items = cachedPageItems;
+    } else {
+      const tc = await page.getTextContent();
+      items = tc.items;
+    }
+
+    const pageCrop = getCropForPage ? getCropForPage(p, items) : autoDetectTableArea(items);
+    const userCuts = getCutsForPage ? getCutsForPage(p) : null;
+    let pMatrix = [];
+
+    if (mode === 'lattice') {
+      lastStreamRowBands = [];
+      const res = await parseTabulaLattice(page, items, pageCrop);
+      lastLatticeResult = res;
+      if (res.error || !res.matrix || res.matrix.length === 0) {
+        if (scope === 'file') {
+          const rowBands = detectRowBands ? await detectPageRowBands(page, pageCrop) : [];
+          lastStreamRowBands = rowBands;
+          const streamRes = parseTabulaStream(items, yTolerance, pageCrop, userCuts, rowBands);
+          pMatrix = streamRes.matrix || [];
+          if (pMatrix.length > 0) streamFallbackCount++;
+        } else {
+          pMatrix = [];
+        }
+      } else {
+        pMatrix = res.matrix || [];
+      }
+    } else {
+      const rowBands = (ocrActive || !detectRowBands) ? [] : await detectPageRowBands(page, pageCrop);
+      lastStreamRowBands = rowBands;
+      const res = parseTabulaStream(items, yTolerance, pageCrop, userCuts, rowBands);
+      lastStreamDividers = res.dividers || [];
+      pMatrix = res.matrix || [];
+    }
+
+    if (pMatrix.length) {
+      if (pruneEmptyCols) pMatrix = pruneEmptyColumns(pMatrix);
+      if (combinedMatrix.length > 0 && pMatrix.length > 1) {
+        if (JSON.stringify(pMatrix[0]) === JSON.stringify(combinedMatrix[0])) {
+          pMatrix = pMatrix.slice(1);
+        }
+      }
+      combinedMatrix.push(...pMatrix);
+    }
+  }
+
+  return {
+    matrix: combinedMatrix,
+    streamFallbackCount,
+    lastStreamDividers,
+    lastStreamRowBands,
+    lastLatticeResult,
+  };
+}
+
 async function runExtraction() {
   if (!currentPdfDoc) return;
   const s = store.getState();
 
   try {
-    let combinedMatrix = [];
     const currentPageNum = s.currentPage;
-
-    if (s.scope === 'file') {
-      let streamFallbackCount = 0;
-      const totalPages = currentPdfDoc.numPages;
-
-      for (let p = 1; p <= totalPages; p++) {
-        store.dispatch({ type: 'SET_LOADING', payload: `Extracting Page ${p} of ${totalPages}...` });
-        await new Promise(r => setTimeout(r, 0));
-
-        const page = await currentPdfDoc.getPage(p);
-        let items = [];
-        if (p === currentPageNum && rawPageTextItems.length && !s.ocrActive) {
-          items = rawPageTextItems;
-        } else {
-          const tc = await page.getTextContent();
-          items = tc.items;
-        }
-
-        const pageCrop = getEffectiveCrop(p);
-        const userCuts = getEffectiveCuts(p);
-        let pMatrix = [];
-
-        if (s.mode === 'lattice') {
-          const res = await parseTabulaLattice(page, items, pageCrop);
-          if (res.error || !res.matrix || res.matrix.length === 0) {
-            const rowBands = await detectPageRowBands(page, pageCrop);
-            const streamRes = parseTabulaStream(items, s.yTolerance, pageCrop, userCuts, rowBands);
-            pMatrix = streamRes.matrix || [];
-            if (pMatrix.length > 0) streamFallbackCount++;
-          } else {
-            pMatrix = res.matrix || [];
-          }
-        } else {
-          const rowBands = await detectPageRowBands(page, pageCrop);
-          const res = parseTabulaStream(items, s.yTolerance, pageCrop, userCuts, rowBands);
-          pMatrix = res.matrix || [];
-        }
-
-        if (pMatrix.length) {
-          pMatrix = pruneEmptyColumns(pMatrix);
-          if (combinedMatrix.length > 0 && pMatrix.length > 1) {
-            if (JSON.stringify(pMatrix[0]) === JSON.stringify(combinedMatrix[0])) {
-              pMatrix = pMatrix.slice(1);
-            }
-          }
-          combinedMatrix.push(...pMatrix);
-        }
+    const result = await extractTableFromPdfDoc(currentPdfDoc, {
+      mode: s.mode,
+      scope: s.scope,
+      currentPage: currentPageNum,
+      yTolerance: s.yTolerance,
+      pruneEmptyCols: s.pruneEmptyCols,
+      detectRowBands: s.detectRowBands,
+      cachedPageItems: rawPageTextItems,
+      ocrActive: s.ocrActive,
+      getCropForPage: (p) => getEffectiveCrop(p),
+      getCutsForPage: (p) => getEffectiveCuts(p),
+      onProgress: (p, total) => {
+        store.dispatch({
+          type: 'SET_LOADING',
+          payload: s.scope === 'file' ? `Extracting Page ${p} of ${total}...` : 'Extracting page table...'
+        });
       }
+    });
 
-      if (streamFallbackCount > 0 && s.mode === 'lattice') {
-        showToast(`${streamFallbackCount} page(s) lacked ruling lines and automatically fell back to Stream extraction.`, 'info');
-      }
-    } else {
-      store.dispatch({ type: 'SET_LOADING', payload: 'Extracting page table...' });
-      await new Promise(r => setTimeout(r, 0));
+    if (s.scope === 'file' && result.streamFallbackCount > 0 && s.mode === 'lattice') {
+      showToast(`${result.streamFallbackCount} page(s) lacked ruling lines and automatically fell back to Stream extraction.`, 'info');
+    }
 
-      const page = await currentPdfDoc.getPage(currentPageNum);
-      const pageCrop = getEffectiveCrop(currentPageNum);
-      const userCuts = getEffectiveCuts(currentPageNum);
-
-      if (s.mode === 'lattice') {
-        streamRowBands = [];
-        const res = await parseTabulaLattice(page, rawPageTextItems, pageCrop);
-        latticeResult = res;
-        if (res.error) {
-          showToast(`${res.error} Switch to Stream mode for whitespace-based extraction.`, 'error');
-          combinedMatrix = [];
-        } else {
-          combinedMatrix = pruneEmptyColumns(res.matrix || []);
-        }
-      } else {
-        const rowBands = s.ocrActive ? [] : await detectPageRowBands(page, pageCrop);
-        streamRowBands = rowBands;
-        const res = parseTabulaStream(rawPageTextItems, s.yTolerance, pageCrop, userCuts, rowBands);
-        streamColumnDividers = res.dividers || [];
-        combinedMatrix = pruneEmptyColumns(res.matrix || []);
+    if (s.scope === 'page') {
+      latticeResult = result.lastLatticeResult;
+      streamRowBands = result.lastStreamRowBands;
+      if (s.mode === 'stream') {
+        streamColumnDividers = result.lastStreamDividers;
+      } else if (result.lastLatticeResult?.error) {
+        showToast(`${result.lastLatticeResult.error} Switch to Stream mode for whitespace-based extraction.`, 'error');
       }
     }
 
-    store.dispatch({ type: 'SET_TABLE_DATA', payload: combinedMatrix });
+    store.dispatch({ type: 'SET_TABLE_DATA', payload: result.matrix });
+    if (s.activeBatchId) {
+      store.dispatch({
+        type: 'UPDATE_BATCH_FILE',
+        payload: {
+          id: s.activeBatchId,
+          patch: {
+            status: result.matrix.length ? 'extracted' : 'ready',
+            tableData: result.matrix,
+            rowCount: result.matrix.length,
+            colCount: result.matrix[0] ? result.matrix[0].length : 0,
+            numPages: currentPdfDoc.numPages,
+          }
+        }
+      });
+    }
     drawDebugOverlay();
   } catch (err) {
     console.error('Extraction error:', err);
@@ -1754,35 +1851,388 @@ startxref
   });
 }
 
-// --- File Uploader Supporting Both PDF and Scanned Images ---
-async function handleUploadedFile(file) {
-  if (!file) return;
+// --- File Type Helpers & Multi-File / Batch / Template Support ---
+function isPdfFile(file) {
+  return file && (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'));
+}
+
+function isImageFile(file) {
+  if (!file) return false;
   const lower = file.name.toLowerCase();
-  if (file.type === 'application/pdf' || lower.endsWith('.pdf')) {
-    const reader = new FileReader();
-    reader.onload = () => loadPDF(new Uint8Array(reader.result), file.name);
-    reader.readAsArrayBuffer(file);
-  } else if (file.type.startsWith('image/') || lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.webp')) {
-    store.dispatch({ type: 'SET_LOADING', payload: 'Loading scanned image...' });
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = async () => {
-        const canvas = document.createElement('canvas');
-        canvas.width = 612;
-        canvas.height = Math.round(612 * (img.height / img.width));
-        const ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const pdfBuffer = await canvasToPdfBuffer(canvas, canvas.width, canvas.height);
-        await loadPDF(pdfBuffer, file.name);
-        showToast('📷 Image loaded. Click 🔍 OCR to recognize table data!');
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  } else {
-    showToast('Please upload a PDF document or image file.', 'error');
+  return file.type.startsWith('image/') ||
+    lower.endsWith('.png') || lower.endsWith('.jpg') ||
+    lower.endsWith('.jpeg') || lower.endsWith('.webp');
+}
+
+function isJsonFile(file) {
+  return file && (file.type === 'application/json' || file.name.toLowerCase().endsWith('.json'));
+}
+
+async function fileToPdfSource(file) {
+  if (isPdfFile(file)) {
+    const buf = await file.arrayBuffer();
+    return { data: new Uint8Array(buf), isImage: false };
   }
+  if (isImageFile(file)) {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+      reader.readAsDataURL(file);
+    });
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error(`Failed to decode image ${file.name}`));
+      el.src = dataUrl;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = 612;
+    canvas.height = Math.round(612 * (img.height / img.width));
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const pdfBuffer = await canvasToPdfBuffer(canvas, canvas.width, canvas.height);
+    return { data: pdfBuffer, isImage: true };
+  }
+  throw new Error(`Unsupported file type: ${file.name}`);
+}
+
+async function loadBatchItemIntoViewport(item, options = {}) {
+  if (!item || !item.file) return;
+  try {
+    store.dispatch({ type: 'SET_ACTIVE_BATCH_ID', payload: item.id });
+    if (isImageFile(item.file)) {
+      store.dispatch({ type: 'SET_LOADING', payload: `Loading ${item.name}...` });
+    }
+    const { data, isImage } = await fileToPdfSource(item.file);
+    await loadPDF(data, item.name, { preserveTemplates: !!options.preserveTemplates });
+    if (isImage) {
+      showToast(`Image "${item.name}" loaded. Click OCR to recognize table data.`);
+    }
+  } catch (err) {
+    console.error('Batch item load error:', err);
+    showToast(`Failed to load ${item.name}: ${err.message}`, 'error');
+    store.dispatch({
+      type: 'UPDATE_BATCH_FILE',
+      payload: { id: item.id, patch: { status: 'error', error: err.message } }
+    });
+  }
+}
+
+async function handleUploadedFiles(fileList, { append = false } = {}) {
+  const files = Array.from(fileList || []).filter(Boolean);
+  if (files.length === 0) return;
+
+  const jsonFiles = files.filter(isJsonFile);
+  const docFiles = files.filter(f => isPdfFile(f) || isImageFile(f));
+  const unsupported = files.filter(f => !isJsonFile(f) && !isPdfFile(f) && !isImageFile(f));
+
+  if (unsupported.length > 0) {
+    showToast(`Skipped ${unsupported.length} unsupported file(s). Use PDF, PNG/JPG/WEBP, or JSON templates.`, 'error');
+  }
+
+  for (const jf of jsonFiles) {
+    await importTemplateFile(jf);
+  }
+
+  if (docFiles.length === 0) return;
+
+  const existing = store.getState().batchFiles || [];
+  const shouldAppend = append || (docFiles.length === 1 && existing.length > 1);
+
+  const newItems = docFiles.map((file, idx) => ({
+    id: `${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
+    file,
+    name: file.name,
+    kind: isImageFile(file) ? 'image' : 'pdf',
+    status: 'pending',
+    numPages: null,
+    tableData: null,
+    rowCount: 0,
+    colCount: 0,
+    error: null,
+  }));
+
+  if (docFiles.length === 1 && !shouldAppend) {
+    // Single file upload: also track it as 1-item queue so templates & batch actions stay consistent
+    store.dispatch({
+      type: 'SET_BATCH_FILES',
+      payload: { files: newItems, activeId: newItems[0].id }
+    });
+    await loadBatchItemIntoViewport(newItems[0], { preserveTemplates: false });
+    return;
+  }
+
+  const combined = shouldAppend ? [...existing, ...newItems] : newItems;
+  const firstToView = shouldAppend ? newItems[0] : combined[0];
+  store.dispatch({
+    type: 'SET_BATCH_FILES',
+    payload: { files: combined, activeId: firstToView.id }
+  });
+
+  showToast(`Queued ${combined.length} document(s). Previewing "${firstToView.name}".`);
+  await loadBatchItemIntoViewport(firstToView, { preserveTemplates: shouldAppend });
+}
+
+async function batchExtractAll() {
+  const s = store.getState();
+  const items = s.batchFiles || [];
+  if (items.length === 0) {
+    showToast('Queue is empty. Drop or select multiple PDFs first.', 'error');
+    return;
+  }
+
+  if (!window.pdfjsLib) {
+    showToast('PDF.js library not loaded.', 'error');
+    return;
+  }
+
+  // Promote current page crop/cuts as fallback template for batch if no global template is set
+  const activeCrop = globalCropArea || getEffectiveCrop(s.currentPage);
+  const activeCuts = globalColumnDividers || getEffectiveCuts(s.currentPage);
+
+  let successCount = 0;
+  let errorCount = 0;
+
+  try {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      store.dispatch({
+        type: 'UPDATE_BATCH_FILE',
+        payload: { id: item.id, patch: { status: 'processing', error: null } }
+      });
+      store.dispatch({
+        type: 'SET_LOADING',
+        payload: `Batch Extracting (${i + 1}/${items.length}): ${item.name}...`
+      });
+      await new Promise(r => setTimeout(r, 0));
+
+      let tempPdf = null;
+      try {
+        const { data } = await fileToPdfSource(item.file);
+        tempPdf = await pdfjsLib.getDocument(data).promise;
+
+        const res = await extractTableFromPdfDoc(tempPdf, {
+          mode: s.mode,
+          scope: s.scope,
+          currentPage: 1,
+          yTolerance: s.yTolerance,
+          pruneEmptyCols: s.pruneEmptyCols,
+          detectRowBands: s.detectRowBands,
+          getCropForPage: (p, pageItems) => {
+            if (pageOverrideFlags[p] && pageCropAreas[p]) return pageCropAreas[p];
+            if (globalCropArea) return globalCropArea;
+            if (activeCrop) return activeCrop;
+            return autoDetectTableArea(pageItems);
+          },
+          getCutsForPage: (p) => {
+            if (pageOverrideFlags[p] && customColumnDividers[p]) return customColumnDividers[p];
+            if (globalColumnDividers) return globalColumnDividers;
+            return activeCuts || null;
+          },
+        });
+
+        const matrix = res.matrix || [];
+        store.dispatch({
+          type: 'UPDATE_BATCH_FILE',
+          payload: {
+            id: item.id,
+            patch: {
+              status: 'extracted',
+              numPages: tempPdf.numPages,
+              tableData: matrix,
+              rowCount: matrix.length,
+              colCount: matrix[0] ? matrix[0].length : 0,
+            }
+          }
+        });
+
+        if (s.activeBatchId === item.id) {
+          store.dispatch({ type: 'SET_TABLE_DATA', payload: matrix });
+        }
+        successCount++;
+      } catch (err) {
+        console.error(`Batch extract failed for ${item.name}:`, err);
+        errorCount++;
+        store.dispatch({
+          type: 'UPDATE_BATCH_FILE',
+          payload: { id: item.id, patch: { status: 'error', error: err.message } }
+        });
+      } finally {
+        if (tempPdf && typeof tempPdf.destroy === 'function') {
+          try { await tempPdf.destroy(); } catch {}
+        }
+      }
+    }
+
+    showToast(
+      `Batch complete: ${successCount} extracted${errorCount ? `, ${errorCount} failed` : ''}. Ready to Export Excel!`,
+      errorCount > 0 && successCount === 0 ? 'error' : 'info'
+    );
+  } finally {
+    store.dispatch({ type: 'SET_LOADING', payload: null });
+  }
+}
+
+function exportBatchXlsx() {
+  if (typeof XLSX === 'undefined') {
+    showToast('SheetJS Excel library unavailable.', 'error');
+    return;
+  }
+
+  const items = store.getState().batchFiles || [];
+  const extracted = items.filter(item => Array.isArray(item.tableData) && item.tableData.length > 0);
+  if (extracted.length === 0) {
+    showToast('No extracted batch tables yet. Click "Extract All" first.', 'error');
+    return;
+  }
+
+  const wb = XLSX.utils.book_new();
+  const usedSheetNames = new Set();
+
+  for (const item of extracted) {
+    const sheetName = sanitizeSheetName(item.name, usedSheetNames);
+    const ws = XLSX.utils.aoa_to_sheet(item.tableData);
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  }
+
+  const outName = `tabula_batch_${extracted.length}_sheets.xlsx`;
+  XLSX.writeFile(wb, outName);
+  showToast(`Exported ${extracted.length} sheet(s) to ${outName}.`);
+}
+
+function exportTemplateJson() {
+  const s = store.getState();
+  const config = buildTabulaTemplateConfig({
+    mode: s.mode,
+    scope: s.scope,
+    yTolerance: s.yTolerance,
+    detectRowBands: s.detectRowBands,
+    pruneEmptyCols: s.pruneEmptyCols,
+    globalCropArea,
+    globalColumnDividers,
+    pageCropAreas,
+    customColumnDividers,
+    pageOverrideFlags,
+    currentPage: s.currentPage,
+  });
+
+  if (!config.globalCropArea && !config.globalColumnDividers &&
+      Object.keys(config.pageCropAreas).length === 0 &&
+      Object.keys(config.customColumnDividers).length === 0) {
+    showToast('No crop box or column cuts to export yet.', 'error');
+    return;
+  }
+
+  const baseName = (s.fileName || 'tabula').replace(/\.[^/.]+$/, '');
+  const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${baseName}_tabula_template.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast(`Exported crop & cut template (${baseName}_tabula_template.json).`);
+}
+
+async function importTemplateFile(file) {
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const cfg = parseTabulaTemplateConfig(text);
+
+    globalCropArea = cfg.globalCropArea ? { ...cfg.globalCropArea } : null;
+    globalColumnDividers = cfg.globalColumnDividers ? [...cfg.globalColumnDividers] : null;
+
+    pageCropAreas = {};
+    for (const [k, v] of Object.entries(cfg.pageCropAreas || {})) {
+      pageCropAreas[Number(k)] = { ...v };
+    }
+
+    customColumnDividers = {};
+    for (const [k, v] of Object.entries(cfg.customColumnDividers || {})) {
+      customColumnDividers[Number(k)] = [...v];
+    }
+
+    pageOverrideFlags = {};
+    for (const [k, v] of Object.entries(cfg.pageOverrideFlags || {})) {
+      if (v) pageOverrideFlags[Number(k)] = true;
+    }
+
+    const s = store.getState();
+    if (!pageCropAreas[s.currentPage] && globalCropArea) {
+      pageCropAreas[s.currentPage] = { ...globalCropArea };
+    }
+    if (!customColumnDividers[s.currentPage] && globalColumnDividers) {
+      customColumnDividers[s.currentPage] = [...globalColumnDividers];
+    }
+
+    if (cfg.mode) store.dispatch({ type: 'SET_MODE', payload: cfg.mode, user: true });
+    if (cfg.scope) store.dispatch({ type: 'SET_SCOPE', payload: cfg.scope });
+    if (cfg.yTolerance != null) store.dispatch({ type: 'SET_Y_TOLERANCE', payload: cfg.yTolerance });
+    if (typeof cfg.detectRowBands === 'boolean') {
+      store.dispatch({ type: 'SET_DETECT_ROW_BANDS', payload: cfg.detectRowBands });
+    }
+    if (typeof cfg.pruneEmptyCols === 'boolean') {
+      store.dispatch({ type: 'SET_PRUNE_COLS', payload: cfg.pruneEmptyCols });
+    }
+
+    updateCropBoxVisual();
+    drawDebugOverlay();
+    await runExtraction();
+    showToast(`Imported template from "${file.name}".`);
+  } catch (err) {
+    console.error('Template import error:', err);
+    showToast(`Template import failed: ${err.message}`, 'error');
+  }
+}
+
+let windowDragDepth = 0;
+let dropListenersInitialized = false;
+function setupGlobalDropListeners() {
+  if (dropListenersInitialized) return;
+  dropListenersInitialized = true;
+
+  const hasFiles = (e) => {
+    const types = e.dataTransfer && e.dataTransfer.types;
+    return types && Array.from(types).includes('Files');
+  };
+
+  window.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    windowDragDepth++;
+    if (!store.getState().isDraggingOver) {
+      store.dispatch({ type: 'SET_DRAG_OVER', payload: true });
+    }
+  });
+
+  window.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  });
+
+  window.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    windowDragDepth = Math.max(0, windowDragDepth - 1);
+    if (windowDragDepth === 0 && store.getState().isDraggingOver) {
+      store.dispatch({ type: 'SET_DRAG_OVER', payload: false });
+    }
+  });
+
+  window.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    windowDragDepth = 0;
+    if (store.getState().isDraggingOver) {
+      store.dispatch({ type: 'SET_DRAG_OVER', payload: false });
+    }
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      handleUploadedFiles(e.dataTransfer.files);
+    }
+  });
 }
 
 // --- Demo Documents Suite (Actually Useful Business Scenarios!) ---
@@ -2349,15 +2799,18 @@ const Toolbar = (state, dispatch) => html`
   ${adwCard(html`
     <div class="tabula-toolbar">
       <div class="toolbar-left">
-        <label class="btn btn-primary btn-sm cursor-pointer">
+        <label class="btn btn-primary btn-sm cursor-pointer" title="Open one or multiple PDF/Image files, or drop files anywhere">
           <span>📂 Open PDF / Image</span>
           <input
             type="file"
-            accept="application/pdf,image/png,image/jpeg,image/webp"
+            multiple
+            accept="application/pdf,image/png,image/jpeg,image/webp,.json,application/json"
             style="display: none;"
             @change=${(e) => {
-              const file = e.target.files[0];
-              if (file) handleUploadedFile(file);
+              if (e.target.files && e.target.files.length > 0) {
+                handleUploadedFiles(e.target.files);
+                e.target.value = "";
+              }
             }}
           />
         </label>
@@ -2548,6 +3001,46 @@ const UtilityPane = (state, dispatch) => html`
       ) : ""}
     `))}
 
+    ${adwGroup("Crop & Cut Templates (JSON)", adwCard(html`
+      ${adwRow(
+        "Global Template",
+        (globalCropArea || globalColumnDividers) ? "Active across pages & batch" : "Not applied globally yet",
+        html`
+          <button class="btn btn-secondary btn-sm" @click=${applyCurrentAsGlobal}>
+            Apply All
+          </button>
+        `
+      )}
+      ${adwRow(
+        "Export Template",
+        "Save crop box & column cuts as JSON",
+        html`
+          <button class="btn btn-secondary btn-sm" @click=${exportTemplateJson}>
+            💾 Export
+          </button>
+        `
+      )}
+      ${adwRow(
+        "Import Template",
+        "Load saved JSON crop & cut config",
+        html`
+          <label class="btn btn-secondary btn-sm cursor-pointer">
+            <span>📥 Import</span>
+            <input
+              type="file"
+              accept=".json,application/json"
+              style="display: none;"
+              @change=${(e) => {
+                const f = e.target.files && e.target.files[0];
+                if (f) importTemplateFile(f);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        `
+      )}
+    `))}
+
     ${adwGroup("Tuning & Samples", adwCard(html`
       ${adwRow(
         "Advanced Settings",
@@ -2711,6 +3204,31 @@ const DocumentViewport = (state, dispatch) => {
           >
             📋 Apply All
           </button>
+
+          <button
+            class="btn btn-secondary btn-sm"
+            title="Export current crop & column cuts as reusable JSON template"
+            @click=${exportTemplateJson}
+          >
+            💾 JSON
+          </button>
+
+          <label
+            class="btn btn-secondary btn-sm cursor-pointer"
+            title="Import crop & column cuts from JSON template"
+          >
+            <span>📥 JSON</span>
+            <input
+              type="file"
+              accept=".json,application/json"
+              style="display: none;"
+              @change=${(e) => {
+                const f = e.target.files && e.target.files[0];
+                if (f) importTemplateFile(f);
+                e.target.value = "";
+              }}
+            />
+          </label>
 
           ${isPageOverridden ? html`
             <button
@@ -3303,10 +3821,100 @@ const AdvancedSettingsModal = (state, dispatch) => {
   `;
 };
 
+const BatchQueueBar = (state, dispatch) => {
+  const files = state.batchFiles || [];
+  if (files.length <= 1) return "";
+  const extractedCount = files.filter(f => f.status === "extracted" && f.rowCount > 0).length;
+
+  return adwCard(html`
+    <div class="batch-queue-bar">
+      <div class="flex items-center justify-between flex-wrap gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="panel-title">📚 Batch Queue (${files.length} files)</span>
+          <span class="value-badge">${extractedCount} / ${files.length} extracted</span>
+        </div>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <label class="btn btn-secondary btn-sm cursor-pointer" title="Add more PDF or image files to queue">
+            <span>➕ Add</span>
+            <input
+              type="file"
+              multiple
+              accept="application/pdf,image/png,image/jpeg,image/webp"
+              style="display: none;"
+              @change=${(e) => {
+                if (e.target.files && e.target.files.length > 0) {
+                  handleUploadedFiles(e.target.files, { append: true });
+                  e.target.value = "";
+                }
+              }}
+            />
+          </label>
+          <button
+            class="btn btn-primary btn-sm"
+            title="Parse all queued documents using current mode, scope & template"
+            @click=${batchExtractAll}
+          >
+            ▶ Extract All
+          </button>
+          <button
+            class="btn btn-success btn-sm"
+            ?disabled=${extractedCount === 0}
+            title="Download a single Excel (.xlsx) workbook with each file on its own sheet"
+            @click=${exportBatchXlsx}
+          >
+            📊 Export Batch Excel (${extractedCount})
+          </button>
+          <button
+            class="btn btn-flat btn-sm"
+            title="Clear batch queue"
+            @click=${() => dispatch({ type: "CLEAR_BATCH_FILES" })}
+          >
+            ✖ Clear
+          </button>
+        </div>
+      </div>
+
+      <div class="batch-chip-list">
+        ${files.map(item => {
+          const isActive = item.id === state.activeBatchId;
+          const statusIcon =
+            item.status === "extracted" ? "✅" :
+            item.status === "processing" ? "⏳" :
+            item.status === "error" ? "⚠️" : "📄";
+          return html`
+            <button
+              class="batch-file-chip ${isActive ? "active" : ""}"
+              title="${item.error ? item.error : `${item.name}${item.rowCount ? ` (${item.rowCount} rows)` : ""}`}"
+              @click=${() => loadBatchItemIntoViewport(item, { preserveTemplates: true })}
+            >
+              <span>${statusIcon}</span>
+              <span class="batch-file-chip-name">${item.name}</span>
+              ${item.rowCount ? html`<span class="value-badge">${item.rowCount}r</span>` : ""}
+            </button>
+          `;
+        })}
+      </div>
+    </div>
+  `);
+};
+
 const App = (state, dispatch) => html`
   <app-layout title="Tabula Table Extractor" full-width>
+    ${state.isDraggingOver ? html`
+      <div class="tabula-drop-overlay">
+        <div class="tabula-drop-card">
+          <div style="font-size: 2rem; margin-bottom: 0.5rem;">📂</div>
+          <div style="font-size: 1rem; font-weight: 700;">Drop PDF, Image, or JSON Template</div>
+          <div style="font-size: 0.82rem; color: var(--text-muted); margin-top: 0.25rem;">
+            Drop 1 file to inspect, or multiple PDFs to batch extract into multi-sheet Excel
+          </div>
+        </div>
+      </div>
+    ` : ""}
+
     <div class="tabula-main">
       ${Toolbar(state, dispatch)}
+      ${BatchQueueBar(state, dispatch)}
       ${OcrBanner(state.ocrProgress)}
 
       <div class="workspace-grid">
@@ -3331,6 +3939,7 @@ const appRoot = document.getElementById("app");
 function updateUI() {
   render(App(store.getState(), store.dispatch.bind(store)), appRoot);
   setupDragListeners();
+  setupGlobalDropListeners();
 }
 
 updateUI();

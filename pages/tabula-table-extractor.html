@@ -400,6 +400,63 @@
         from { transform: translateY(1rem); opacity: 0; }
         to { transform: translateY(0); opacity: 1; }
       }
+
+      /* Global Drag-and-Drop Overlay */
+      .tabula-drop-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 250;
+        background: rgba(28, 113, 216, 0.14);
+        backdrop-filter: blur(3px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+      }
+      .tabula-drop-card {
+        background: var(--adw-card-bg);
+        border: 2px dashed var(--adw-accent-bg);
+        border-radius: var(--radius-lg);
+        padding: 2rem 2.75rem;
+        text-align: center;
+        box-shadow: var(--shadow-lg);
+      }
+
+      /* Multi-File Batch Queue Bar */
+      .batch-queue-bar {
+        padding: 0.65rem 1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.55rem;
+      }
+      .batch-chip-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+      }
+      .batch-file-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+        padding: 0.3rem 0.6rem;
+        border-radius: 999px;
+        border: 1px solid var(--adw-card-border);
+        background: var(--adw-view-bg);
+        font-size: 0.76rem;
+        cursor: pointer;
+        transition: border-color 0.15s ease, background 0.15s ease;
+      }
+      .batch-file-chip.active {
+        border-color: var(--adw-accent-bg);
+        background: rgba(53, 132, 228, 0.14);
+        font-weight: 600;
+      }
+      .batch-file-chip-name {
+        max-width: 170px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
     </style>
   </head>
   <body>
