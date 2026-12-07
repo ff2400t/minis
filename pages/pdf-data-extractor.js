@@ -142,22 +142,118 @@ const INITIAL_MODAL_STATE = {
 // --- Utility Functions ---
 
 /**
- * @param {string} text
+ * Normalize and validate a parsed JSON custom parser config object.
+ * Supports flat `{ metadata, metadataFlags, table, tableFlags }` and
+ * nested `{ metadata: { pattern, flags }, table: { pattern, flags } }`.
+ *
+ * @param {any} raw
  */
-function parseConfigBlock(text) {
-  const baseObj = {
-    name: "",
-    matches: "",
-    metadata: undefined,
-    table: undefined,
-  };
+function normalizeParserConfigObject(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Config must be a JSON object.");
+  }
 
-  const parsed = text.split(";;\n")
-    .map((str) => {
-      const indx = str.search(":");
-      return [str.slice(0, indx), str.slice(indx + 1)];
-    });
-  return Object.assign(baseObj, Object.fromEntries(parsed));
+  const name = typeof raw.name === "string" ? raw.name.trim() : "";
+  if (!name) {
+    throw new Error('Field "name" (non-empty string) is required.');
+  }
+
+  let matches = [];
+  if (Array.isArray(raw.matches)) {
+    matches = raw.matches
+      .map((/** @type {any} */ s) => (typeof s === "string" ? s.trim() : ""))
+      .filter((/** @type {string} */ s) => s.length > 0);
+  } else if (typeof raw.matches === "string") {
+    matches = raw.matches
+      .split(",")
+      .map((/** @type {string} */ s) => s.trim())
+      .filter((/** @type {string} */ s) => s.length > 0);
+  }
+  if (matches.length === 0) {
+    throw new Error('Field "matches" must contain at least one keyword string.');
+  }
+
+  let metadata = "";
+  let metadataFlags = typeof raw.metadataFlags === "string" ? raw.metadataFlags : "s";
+  if (raw.metadata && typeof raw.metadata === "object" && !Array.isArray(raw.metadata)) {
+    metadata = typeof raw.metadata.pattern === "string" ? raw.metadata.pattern : "";
+    if (typeof raw.metadata.flags === "string") metadataFlags = raw.metadata.flags;
+  } else if (typeof raw.metadata === "string") {
+    metadata = raw.metadata;
+  }
+
+  let table = "";
+  let tableFlags = typeof raw.tableFlags === "string" ? raw.tableFlags : "g";
+  if (raw.table && typeof raw.table === "object" && !Array.isArray(raw.table)) {
+    table = typeof raw.table.pattern === "string" ? raw.table.pattern : "";
+    if (typeof raw.table.flags === "string") tableFlags = raw.table.flags;
+  } else if (typeof raw.table === "string") {
+    table = raw.table;
+  }
+
+  if (table && !tableFlags.includes("g")) {
+    tableFlags = `${tableFlags}g`;
+  }
+
+  if (metadata) {
+    try {
+      new RegExp(metadata, metadataFlags);
+    } catch (e) {
+      throw new Error(`Invalid metadata regex or flags ("${metadataFlags}"): ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  if (table) {
+    try {
+      new RegExp(table, tableFlags);
+    } catch (e) {
+      throw new Error(`Invalid table regex or flags ("${tableFlags}"): ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  return {
+    name,
+    matches,
+    metadata,
+    metadataFlags,
+    table,
+    tableFlags,
+  };
+}
+
+/**
+ * Parse a single JSON parser config string.
+ * @param {string} jsonText
+ */
+function parseParserJsonConfig(jsonText) {
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch (e) {
+    throw new Error(`Invalid JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return normalizeParserConfigObject(parsed);
+}
+
+/**
+ * Compile a custom or built-in regex pattern with optional flags.
+ * @param {RegExp | string | undefined} pattern
+ * @param {string | undefined} flags
+ * @param {string} defaultFlags
+ * @param {boolean} [ensureGlobal]
+ * @returns {RegExp | undefined}
+ */
+function compileParserRegex(pattern, flags, defaultFlags, ensureGlobal = false) {
+  if (!pattern) return undefined;
+  if (pattern instanceof RegExp) return pattern;
+  if (typeof pattern === "string") {
+    let effectiveFlags = typeof flags === "string" ? flags : defaultFlags;
+    if (ensureGlobal && !effectiveFlags.includes("g")) {
+      effectiveFlags = `${effectiveFlags}g`;
+    }
+    return new RegExp(pattern, effectiveFlags);
+  }
+  return undefined;
 }
 
 // TODO: find the metadataList
@@ -616,12 +712,19 @@ function parseDocumentText(
 
       if (isMatch) {
         docType = name;
-        const effectiveMetaRx = typeof metadata === "string"
-          ? new RegExp(metadata, "s")
-          : metadata;
-        const effectiveTableRx = typeof table === "string"
-          ? new RegExp(table, "g")
-          : table;
+        const parserAny = /** @type {any} */ (parser);
+        const effectiveMetaRx = compileParserRegex(
+          metadata,
+          parserAny.metadataFlags,
+          "s",
+          false,
+        );
+        const effectiveTableRx = compileParserRegex(
+          table,
+          parserAny.tableFlags,
+          "g",
+          true,
+        );
 
         const temp = func(rawText, effectiveMetaRx, effectiveTableRx, name);
         if (temp === undefined) break;
@@ -1023,55 +1126,23 @@ function App() {
 
   // --- Handlers (Memoized) ---
 
-  const addCustomParser = (/** @type {string} */ configText) => {
-    const data = parseConfigBlock(configText);
-
-    const { name, matches, metadata, table } = data;
-
-    if (!name || !matches) {
-      dispatchApp({
-        type: "SET_STATUS",
-        payload: {
-          message:
-            "Parser Name (name:) and Match Strings (matches:) are required.",
-          type: "error",
-        },
-      });
-      return;
-    }
+  /** @param {string} configJson @returns {boolean} */
+  const addCustomParser = (configJson) => {
+    let newParser;
     try {
-      if (metadata) new RegExp(metadata, "s");
-      if (table) new RegExp(table, "g");
+      newParser = parseParserJsonConfig(configJson);
     } catch (e) {
-      if (e instanceof Error) {
-        dispatchApp({
-          type: "SET_STATUS",
-          payload: { message: `Invalid Regex: ${e.message}`, type: "error" },
-        });
-      }
-      return;
-    }
-    /** @type {string} */
-    let m = matches;
-
-    const newParser = {
-      name,
-      matches: m.split(",").map((s) => s.trim()).filter((s) => s.length > 0),
-      metadata: metadata,
-      table: table,
-    };
-
-    if (newParser.matches.length === 0) {
       dispatchApp({
         type: "SET_STATUS",
         payload: {
-          message: "The matches: value cannot be empty.",
+          message: e instanceof Error ? e.message : String(e),
           type: "error",
         },
       });
-      return;
+      return false;
     }
 
+    const { name } = newParser;
     const currentParsers = [...customParsers];
     const existingIndex = currentParsers.findIndex((p) => p.name === name);
 
@@ -1098,6 +1169,7 @@ function App() {
         type: "success",
       },
     });
+    return true;
   };
 
   const removeCustomParser = (/** @type {number} */ index) => {
@@ -1341,11 +1413,18 @@ function App() {
       candidateName = `${baseName} ${counter++}`;
     }
 
+    const parserAny = /** @type {any} */ (parser);
     const cloned = {
       name: candidateName,
       matches: [...(parser.matches || [])],
       metadata: parser.metadata instanceof RegExp ? parser.metadata.source : (parser.metadata || ""),
+      metadataFlags: parser.metadata instanceof RegExp
+        ? (parser.metadata.flags || "s")
+        : (parserAny.metadataFlags || "s"),
       table: parser.table instanceof RegExp ? parser.table.source : (parser.table || ""),
+      tableFlags: parser.table instanceof RegExp
+        ? (parser.table.flags || "g")
+        : (parserAny.tableFlags || "g"),
     };
 
     const nextList = [...customParsers, cloned];
@@ -1373,7 +1452,7 @@ function App() {
       const text = await file.text();
       const parsed = JSON.parse(text);
       if (!Array.isArray(parsed)) throw new Error("Expected a JSON array of extractors.");
-      const valid = parsed.filter((p) => p && typeof p.name === "string" && Array.isArray(p.matches));
+      const valid = parsed.map((item) => normalizeParserConfigObject(item));
       if (valid.length === 0) throw new Error("No valid extractor entries found.");
 
       const merged = [...customParsers];
@@ -2002,18 +2081,25 @@ function renderExtractorsTab(
                         <span class="text-xs text-muted">${isExpanded ? "▲" : "▼"}</span>
                       </div>
                     </div>
-                    ${when(isExpanded, () => html`
-                      <div class="p-3 border-t bg-black/[0.02] text-xs font-mono space-y-2 overflow-x-auto">
-                        <div>
-                          <strong class="text-purple-700">Metadata Regex:</strong>
-                          <div class="mt-0.5 text-gray-700 break-all">${parser.metadata || "N/A"}</div>
+                    ${when(isExpanded, () => {
+                      const pAny = /** @type {any} */ (parser);
+                      const mFlags = pAny.metadataFlags || "s";
+                      const tFlags = pAny.tableFlags || "g";
+                      return html`
+                        <div class="p-3 border-t bg-black/[0.02] text-xs font-mono space-y-2 overflow-x-auto">
+                          <div>
+                            <strong class="text-purple-700">Metadata Regex</strong>
+                            <span class="text-gray-500"> (flags: <code>${mFlags}</code>)</span>:
+                            <div class="mt-0.5 text-gray-700 break-all">${parser.metadata || "N/A"}</div>
+                          </div>
+                          <div>
+                            <strong class="text-teal-700">Table Regex</strong>
+                            <span class="text-gray-500"> (flags: <code>${tFlags}</code>)</span>:
+                            <div class="mt-0.5 text-gray-700 break-all">${parser.table || "N/A"}</div>
+                          </div>
                         </div>
-                        <div>
-                          <strong class="text-teal-700">Table Regex:</strong>
-                          <div class="mt-0.5 text-gray-700 break-all">${parser.table || "N/A"}</div>
-                        </div>
-                      </div>
-                    `)}
+                      `;
+                    })}
                   </div>
                 `;
               })}
@@ -2419,7 +2505,7 @@ function renderParserListModal(expandedParsers, dispatchParser, customParsers) {
  * @param {any[]} customParsers
  * @param {{ (e: { type: string; payload: any | undefined; }): void}} dispatchParser
  * @param {{ (index: number): void; (arg0: any): any; }} removeCustomParser
- * @param {{ (configText: string): void; (arg0: string): void; }} addCustomParser
+ * @param {{ (configJson: string): boolean }} addCustomParser
  * @param {any} isParserFormVisible
  * @param {string} selectedParser
  */
@@ -2458,12 +2544,8 @@ function renderParserForm(
         <div class="mt-2">
           <button
             @click="${() => {
-              const text = customParsers.map((p) => {
-                return `name:${p.name}\nmatches:${
-                  p.matches.join(", ")
-                }\nmetadata: ${p.metadata || ""}\ntable:${p.table || ""}`;
-              }).join("\n\n---\n\n");
-              dispatchParser({ type: "SET_TEMPLATES_TEXT", payload: text });
+              const jsonText = JSON.stringify(customParsers, null, 2);
+              dispatchParser({ type: "SET_TEMPLATES_TEXT", payload: jsonText });
               dispatchParser({
                 type: "TOGGLE_TEMPLATES_MODAL",
                 payload: true,
@@ -2471,31 +2553,45 @@ function renderParserForm(
             }}"
             class="btn btn-flat w-full"
           >
-            Edit / Export All
+            Edit / Export All (JSON)
           </button>
         </div>
       </div>
     `);
+
+  const textAreaDefault = JSON.stringify(
+    {
+      name: "",
+      matches: [""],
+      metadata: "",
+      metadataFlags: "si",
+      table: "",
+      tableFlags: "g",
+    },
+    null,
+    2,
+  );
 
   const submitForm = (/** @type {SubmitEvent} */ e) => {
     e.preventDefault();
     /** @type {HTMLTextAreaElement | null} */
     const configInput = document.querySelector("#configTextInput");
     if (configInput) {
-      addCustomParser(configInput.value);
-      configInput.value = ""; // Clear input after submission
+      const ok = addCustomParser(configInput.value);
+      if (ok) {
+        configInput.value = textAreaDefault;
+      }
     }
   };
-  const textAreaDefault ="name:;;\nmatches:;;\nmetadata:;;\ntable:";
 
-  return adwGroup("Custom Rules", adwCard(html`
+  return adwGroup("Custom Rules (JSON)", adwCard(html`
     <div 
       class="adw-row cursor-pointer hover:bg-black/5 transition"
       @click="${() => dispatchParser({ type: "TOGGLE_FORM", payload: undefined })}"
     >
       <div class="adw-row-content">
         <div class="adw-row-title">🛠️ Custom Parsers</div>
-        <div class="adw-row-subtitle">Add, update or import custom extraction rules.</div>
+        <div class="adw-row-subtitle">Add or update custom extraction rules using JSON config &amp; regex flags.</div>
       </div>
       <span class="text-xs text-muted">${isParserFormVisible ? "▲" : "▼"}</span>
     </div>
@@ -2507,11 +2603,14 @@ function renderParserForm(
 
           <form @submit="${submitForm}" class="space-y-4">
             <div>
-              <label class="block text-sm font-bold text-gray-700 mb-2">Quick Import</label>
+              <label class="block text-sm font-bold text-gray-700 mb-1">JSON Extractor Config</label>
+              <p class="text-xs text-gray-500 mb-2">
+                Supports <code>metadataFlags</code> (default <code>"s"</code>) and <code>tableFlags</code> (default <code>"g"</code>), e.g. <code>"si"</code> or <code>"gm"</code>.
+              </p>
               <textarea
                 id="configTextInput"
-                class="w-full h-48 font-mono"
-                placeholder="name:My Custom Bank Statement;;&#10;matches: Bank Statement, Account Summary, MyBankCorp;;&#10;metadata:Account Number: (?<AccNo>\\d+).*?Name: (?<Name>.*?);;&#10;table:(?<Date>\\d{2}\\.\\d{2}\\.\\d{4})\\s+.*\\s+(?<Amount>\\d+)"
+                class="w-full h-56 font-mono text-xs p-2.5"
+                placeholder='{"name": "My Bank", "matches": ["Bank Statement"], "metadata": "Acc:\\\\s*(?<AccNo>\\\\d+)", "metadataFlags": "si", "table": "(?<Date>\\\\d{2}-\\\\d{2}-\\\\d{4})\\\\s+(?<Amt>[\\\\d,.]+)", "tableFlags": "gm"}'
                 .defaultValue=${textAreaDefault}
               ></textarea>
             </div>
@@ -2538,44 +2637,30 @@ function renderTemplatesModal(dispatchParser, dispatchApp, templatesText) {
     /** @type {string} */
     // @ts-ignore
     const raw = document.querySelector("#templatesTextarea").value;
-    let blocks = [];
-    if (raw.includes("---")) {
-      blocks = raw.split("---");
-    } else {
-      blocks = raw.split(/\n\s*\n/);
+    try {
+      const parsed = JSON.parse(raw);
+      const list = Array.isArray(parsed) ? parsed : [parsed];
+      const newParsers = list.map((item) => normalizeParserConfigObject(item));
+
+      dispatchParser({ type: "UPDATE_PARSERS", payload: newParsers });
+      dispatchParser({ type: "TOGGLE_TEMPLATES_MODAL", payload: false });
+      dispatchParser({ type: "SET_TEMPLATES_TEXT", payload: "" });
+      dispatchApp({
+        type: "SET_STATUS",
+        payload: {
+          message: `Updated ${newParsers.length} custom parser(s).`,
+          type: "success",
+        },
+      });
+    } catch (err) {
+      dispatchApp({
+        type: "SET_STATUS",
+        payload: {
+          message: `JSON Config Error: ${err instanceof Error ? err.message : String(err)}`,
+          type: "error",
+        },
+      });
     }
-
-    /** @type {Parser[]}*/
-    const newParsers = [];
-    for (const block of blocks) {
-      const cleanBlock = block.trim();
-      if (!cleanBlock) continue;
-      const data = parseConfigBlock(cleanBlock);
-
-      if (data.name && data.matches) {
-        newParsers.push({
-          name: data.name,
-          matches: data.matches
-            .split(",")
-            .map((/** @type {string} */ s) => s.trim())
-            .filter((/** @type {string | any[]} */ s) => s.length > 0),
-          metadata: data.metadata || "",
-          table: data.table || "",
-          func: undefined,
-        });
-      }
-    }
-
-    dispatchParser({ type: "UPDATE_PARSERS", payload: newParsers });
-    dispatchParser({ type: "TOGGLE_TEMPLATES_MODAL", payload: false });
-    dispatchParser({ type: "SET_TEMPLATES_TEXT", payload: "" });
-    dispatchApp({
-      type: "SET_STATUS",
-      payload: {
-        message: `Updated ${newParsers.length} custom parsers.`,
-        type: "success",
-      },
-    });
   };
 
   return html`
@@ -2584,7 +2669,7 @@ function renderTemplatesModal(dispatchParser, dispatchApp, templatesText) {
         class="bg-white rounded-lg shadow-xl p-6 w-full max-w-2xl mx-4 flex flex-col max-h-[90vh]"
       >
         <div class="flex justify-between items-center mb-4">
-          <h3 class="text-xl font-bold text-gray-800">Manage All Custom Parsers</h3>
+          <h3 class="text-xl font-bold text-gray-800">Manage All Custom Parsers (JSON)</h3>
           <button
             @click="${() =>
               dispatchParser({
@@ -2597,8 +2682,10 @@ function renderTemplatesModal(dispatchParser, dispatchApp, templatesText) {
           </button>
         </div>
         <p class="text-sm text-gray-600 mb-4">
-          Edit all parsers below or paste a list to import multiple. Separate
-          parsers with <code class="font-mono">---</code> or two blank lines.
+          Edit or paste a JSON array of custom parser configs below. Each entry supports
+          <code class="font-mono">name</code>, <code class="font-mono">matches</code>,
+          <code class="font-mono">metadata</code>, <code class="font-mono">metadataFlags</code>,
+          <code class="font-mono">table</code>, and <code class="font-mono">tableFlags</code>.
         </p>
 
         <textarea
