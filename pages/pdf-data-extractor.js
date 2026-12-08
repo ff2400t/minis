@@ -628,9 +628,106 @@ function appReducer(state, action) {
   }
 }
 
+// --- Pure Functional Helpers ---
+
+const createGroupFields = (match) => {
+  if (match.groups && Object.keys(match.groups).length > 0) {
+    return { ...match.groups };
+  }
+  if (match.length > 1) {
+    return Object.fromEntries(
+      match.slice(1).map((val, i) => [`Group ${i + 1}`, val ? val.trim() : ""])
+    );
+  }
+  return match[0] ? { Match: match[0].trim() } : {};
+};
+
+const buildSuccessResult = (
+  fileName,
+  docType,
+  parsedData,
+  rawText,
+  extraMetadata = []
+) => {
+  const metadataFields = parsedData?.metadataFields || {};
+  const hasMetadata = Object.keys(metadataFields).length > 0;
+  const metadataEntries = hasMetadata
+    ? [...extraMetadata, { fileName, docType, fields: metadataFields }]
+    : extraMetadata;
+
+  return {
+    matched: true,
+    metadataEntries,
+    doc: {
+      fileName,
+      docType,
+      metadata: metadataFields,
+      headers: parsedData?.headers || [],
+      rows: parsedData?.rows || [],
+      text: "",
+      rawText,
+      status: "success",
+    },
+  };
+};
+
+const buildFailureResult = (fileName, rawText) => ({
+  matched: false,
+  metadataEntries: [],
+  doc: {
+    fileName,
+    docType: "FAILED",
+    metadata: {},
+    headers: [],
+    rows: [],
+    text: "Error: Document type unknown. Data not extracted.",
+    rawText,
+    status: "error",
+  },
+});
+
+const matchesParser = (parser, selectedParser, cleanText) =>
+  selectedParser === "auto"
+    ? parser.matches.every((s) => cleanText.includes(s.toLowerCase()))
+    : parser.name === selectedParser;
+
+const runParser = (parser, rawText) => {
+  const { name, metadata, table, func = generalDocumentParser } = parser;
+  const parserAny = /** @type {any} */ (parser);
+  const effectiveMetaRx = compileParserRegex(metadata, parserAny.metadataFlags, "s", false);
+  const effectiveTableRx = compileParserRegex(table, parserAny.tableFlags, "g", true);
+
+  return {
+    name,
+    parsedData: func(rawText, effectiveMetaRx, effectiveTableRx, name),
+  };
+};
+
+const parseOneShot = (rawText, fileName, regexStr, isGlobal) => {
+  if (!regexStr || !regexStr.trim()) {
+    throw new Error("One-shot Regex is empty. Please enter a valid regex.");
+  }
+
+  const docType = "One-shot Regex";
+  const tableRx = isGlobal ? new RegExp(regexStr, "g") : undefined;
+  const metaRx = !isGlobal ? new RegExp(regexStr, "s") : undefined;
+
+  const initialMetadata = isGlobal
+    ? Array.from(rawText.matchAll(tableRx))
+        .map(createGroupFields)
+        .filter((fields) => Object.keys(fields).length > 0)
+        .map((fields) => ({ fileName, docType, fields }))
+    : [];
+
+  const parsedData = generalDocumentParser(rawText, metaRx, tableRx, docType);
+
+  return buildSuccessResult(fileName, docType, parsedData, rawText, initialMetadata);
+};
+
+// --- Main Pipeline ---
+
 /**
  * Parse already-extracted PDF raw text using the active parser configuration.
- * Shared by initial file processing and in-memory re-parsing when extractors change.
  *
  * @param {string} rawText
  * @param {string} fileName
@@ -648,134 +745,31 @@ function parseDocumentText(
   oneShotRegex,
   oneShotGlobal,
 ) {
-  /** @type {import("./data-extractor.js").ParserResult} */
-  let parsedData = { headers: [], rows: [], metadataFields: {} };
-  let docType = "Unknown";
-  const cleanCheckText = rawText.replace(/\s+/g, " ");
-  /** @type {DocMetadata[]} */
-  const metadataEntries = [];
-  let parserFound = false;
-
   if (selectedParser === "one-shot") {
-    docType = "One-shot Regex";
-    if (!oneShotRegex || oneShotRegex.trim() === "") {
-      throw new Error("One-shot Regex is empty. Please enter a valid regex.");
-    }
     try {
-      let metaRx, tableRx;
-      if (oneShotGlobal) {
-        tableRx = new RegExp(oneShotRegex, "g");
-        const matches = [...rawText.matchAll(tableRx)];
-        matches.forEach((m) => {
-          /** @type {StringMap} */
-          let fields = {};
-          if (m.groups && Object.keys(m.groups).length > 0) {
-            fields = m.groups;
-          } else if (m.length > 1) {
-            m.slice(1).forEach((val, i) => {
-              fields[`Group ${i + 1}`] = val ? val.trim() : "";
-            });
-          } else {
-            fields["Match"] = m[0] ? m[0].trim() : "";
-          }
-
-          if (Object.keys(fields).length > 0) {
-            metadataEntries.push({ fileName, docType, fields });
-          }
-        });
-      } else {
-        metaRx = new RegExp(oneShotRegex, "s");
-      }
-
-      parsedData = generalDocumentParser(rawText, metaRx, tableRx, docType);
-      parserFound = true;
+      return parseOneShot(rawText, fileName, oneShotRegex, oneShotGlobal);
     } catch (e) {
       console.error("One-shot Regex Error:", e);
       throw new Error(
-        `Invalid One-shot Regex: ${e instanceof Error ? e.message : String(e)}`,
+        `Invalid One-shot Regex: ${e instanceof Error ? e.message : String(e)}`
       );
     }
-  } else {
-    for (
-      const { name, matches, metadata, table, func = generalDocumentParser }
-        of allParsers
-    ) {
-      let isMatch = false;
-      if (selectedParser === "auto") {
-        isMatch = matches.every((s) =>
-          cleanCheckText.toLowerCase().includes(s.toLowerCase())
-        );
-      } else {
-        isMatch = name === selectedParser;
-      }
-
-      if (isMatch) {
-        docType = name;
-        const parserAny = /** @type {any} */ (parser);
-        const effectiveMetaRx = compileParserRegex(
-          metadata,
-          parserAny.metadataFlags,
-          "s",
-          false,
-        );
-        const effectiveTableRx = compileParserRegex(
-          table,
-          parserAny.tableFlags,
-          "g",
-          true,
-        );
-
-        const temp = func(rawText, effectiveMetaRx, effectiveTableRx, name);
-        if (temp === undefined) break;
-        parsedData = temp;
-        parserFound = true;
-        break;
-      }
-    }
   }
 
-  if (parserFound) {
-    if (
-      parsedData.metadataFields &&
-      Object.keys(parsedData.metadataFields).length > 0
-    ) {
-      metadataEntries.push({
-        fileName,
-        docType,
-        fields: parsedData.metadataFields,
-      });
-    }
+  const cleanCheckText = rawText.replace(/\s+/g, " ").toLowerCase();
+  const matchedParser = allParsers.find((p) =>
+    matchesParser(p, selectedParser, cleanCheckText)
+  );
 
-    return {
-      matched: true,
-      metadataEntries,
-      doc: {
-        fileName,
-        docType,
-        metadata: parsedData.metadataFields,
-        headers: parsedData.headers,
-        rows: parsedData.rows,
-        text: "",
-        rawText,
-        status: "success",
-      },
-    };
+  if (!matchedParser) {
+    return buildFailureResult(fileName, rawText);
   }
 
-  return {
-    matched: false,
-    metadataEntries: [],
-    doc: {
-      fileName,
-      docType: "FAILED",
-      metadata: parsedData.metadataFields,
-      headers: [],
-      rows: [],
-      text: "Error: Document type unknown. Data not extracted.",
-      rawText,
-      status: "error",
-    },
-  };
+  const { name, parsedData } = runParser(matchedParser, rawText);
+
+  return parsedData
+    ? buildSuccessResult(fileName, name, parsedData, rawText)
+    : buildFailureResult(fileName, rawText);
 }
 
 class FileProcessor {
