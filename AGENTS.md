@@ -160,16 +160,30 @@ When adding a new tool to the suite:
 
 ---
 
-## 6. Testing & Type Safety
+## 6. Known Anti-Patterns
 
-### 6.1. Running Unit Tests
+The following patterns are explicitly forbidden in this repo. They cause crashes, inconsistent UI, or maintenance debt:
+
+- **Unbounded `Promise.all` on heavy tasks**: Do not run multiple PDF decodes, OCR jobs, or image manipulations in parallel with `Promise.all`. This crashes mobile and low-memory browser tabs. Process jobs sequentially or use `batch-processor.js`.
+- **Custom HTML tables / ad-hoc cards**: Do not write raw `<table>` markup or hand-rolled card containers. Use `simple-table.js`, `adwCard`, `adwGroup`, and `adwRow` from `pages/components/ui.js`.
+- **Tailwind CDN in HTML entry files**: Do not add `<script src="https://cdn.tailwindcss.com"></script>`. `unified-theme.css` already imports `utils.css`, which provides all Tailwind-like utility classes (`.flex`, `.p-4`, `.text-blue-600`, etc.).
+- **Module-scoped heavy library imports**: Do not load PDF.js, Tesseract.js, SheetJS, or similar CDN scripts at module scope if the user may never use that feature. Lazy-load them inside event handlers to improve initial paint time.
+- **Inline ad-hoc styles**: Never write custom CSS that duplicates Libadwaita tokens. Use CSS variables from `unified-theme.css` (e.g. `var(--adw-card-bg)`, `var(--adw-accent-bg)`) instead of hardcoded hex colors.
+- **Skipping dashboard registration**: Every new `.html` tool added under `pages/` must be linked from `pages/index.html`.
+- **Relative vendor paths**: Imports must use root-relative paths like `/vendor/lit-html.js`, never `./vendor/` or `../../vendor/`, because Cloudflare Pages serves from the root.
+
+---
+
+## 7. Testing & Type Safety
+
+### 7.1. Running Unit Tests
 Tests use the built-in Node.js test runner:
 ```bash
 node --test tests/data-parser.test.js
 ```
 When updating document extraction rules or regexes in `pages/data-extractor.js`, verify existing fixtures and add new test cases in [`tests/test.json`](file:///data/data/com.termux/files/home/repo/minis/tests/test.json).
 
-### 6.2. Type Checking
+### 7.2. Type Checking
 Type checking is powered by TypeScript via JSDoc and [`jsconfig.json`](file:///data/data/com.termux/files/home/repo/minis/jsconfig.json).
 - Document data contracts with `@typedef`.
 - Annotate function parameters (`@param`) and return types (`@returns`).
@@ -177,7 +191,7 @@ Type checking is powered by TypeScript via JSDoc and [`jsconfig.json`](file:///d
 
 ---
 
-## 7. Rules for AI Agents
+## 8. Rules for AI Agents
 
 1. **Do Not Introduce Node Build Steps**: Do not add Vite, Webpack, esbuild, Babel, or npm dependencies to the runtime. All code in `pages/` must run directly in modern browsers via native ES module imports.
 2. **Respect the Libadwaita Design Language**: Never create discordant ad-hoc styles. Re-use components from `pages/components/ui.js` and CSS variables from `unified-theme.css`.
