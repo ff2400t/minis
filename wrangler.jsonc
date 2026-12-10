@@ -1,8 +1,13 @@
 {
   "name": "minis",
   "assets": {
-    "directory": "./pages"
+    "directory": "./pages",
+    // Serve pages/404.html for unknown paths instead of a generic error.
+    "not_found_handling": "404-page"
   },
   // "$schema": "./node_modules/wrangler/config-schema.json",
-  "compatibility_date": "2022-04-05"
+  // Bumped from 2022-04-05: Workers static assets (and not_found_handling)
+  // require a modern compatibility date. There is no `main` worker script,
+  // so only asset-serving behaviour is affected.
+  "compatibility_date": "2024-09-23"
 }
