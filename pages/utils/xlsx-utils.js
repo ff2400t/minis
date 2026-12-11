@@ -21,8 +21,40 @@ export function workbookToBlobUrl(wb) {
 }
 
 /**
+ * Coerce a cell value: if it's a string that looks like a plain number
+ * (no leading zeros, no scientific notation, round-trips cleanly),
+ * return a real JavaScript number so Excel treats it as numeric.
+ * Otherwise return the value unchanged.
+ *
+ * @param {any} val
+ * @returns {any}
+ */
+function coerceCellValue(val) {
+  if (typeof val !== "string" || val.trim() === "") return val;
+  const trimmed = val.trim();
+  const num = Number(trimmed);
+  if (Number.isNaN(num)) return val;
+  // Round-trip check rejects "0123" (->"123"), "12.0" (->"12"),
+  // "1e10" (->"10000000000"), and values with surrounding whitespace.
+  if (String(num) !== trimmed) return val;
+  return num;
+}
+
+/**
+ * Coerce every cell in a matrix so numeric strings become real numbers.
+ * This ensures Excel recognizes them as numeric cells instead of text.
+ *
+ * @param {any[][]} rows
+ * @returns {any[][]}
+ */
+function coerceMatrix(rows) {
+  return rows.map((row) => row.map((cell) => coerceCellValue(cell)));
+}
+
+/**
  * Export one or more tables (`{ name, rows }[]` or a single `any[][]` matrix) as an `.xlsx` download.
  * Automatically sanitizes and deduplicates worksheet names (<= 31 chars).
+ * Numeric strings are coerced to real numbers so Excel treats them as numeric cells.
  *
  * @param {Array<{ name: string, rows: any[][] }> | any[][]} sheetsOrMatrix
  * @param {string} [filename='export.xlsx']
@@ -40,8 +72,11 @@ export function exportSheetsToXlsx(sheetsOrMatrix, filename = "export.xlsx", opt
     (sheetsOrMatrix.length === 0 || Array.isArray(sheetsOrMatrix[0]));
 
   const sheetEntries = isSingleMatrix
-    ? [{ name: defaultSheetName, rows: /** @type {any[][]} */ (sheetsOrMatrix) }]
-    : /** @type {Array<{ name: string, rows: any[][] }>} */ (sheetsOrMatrix);
+    ? [{ name: defaultSheetName, rows: coerceMatrix(/** @type {any[][]} */ (sheetsOrMatrix)) }]
+    : /** @type {Array<{ name: string, rows: any[][] }>} */ (sheetsOrMatrix).map((entry) => ({
+      name: entry.name,
+      rows: coerceMatrix(entry.rows || []),
+    }));
 
   if (sheetEntries.length === 0) return false;
 
