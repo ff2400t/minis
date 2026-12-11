@@ -22,7 +22,11 @@
             adwStatusPage, 
             adwBanner, 
             adwSegmentedControl, 
-            adwBadge 
+            adwBadge,
+            adwMenuButton,
+            adwSplitButton,
+            adwMenuItem,
+            adwMenuSeparator,
         } from "/components/ui.js";
 
         function ShowcaseApp() {
@@ -31,6 +35,7 @@
             const [segmentedValue, setSegmentedValue] = useState("left");
             const [showBanner, setShowBanner] = useState(false);
             const [bannerType, setBannerType] = useState("info");
+            const [splitCount, setSplitCount] = useState(0);
 
             const triggerBanner = (type) => {
                 setBannerType(type);
@@ -102,6 +107,48 @@
                                 "Use this for empty states, successful completions, or landing pages.",
                                 html`<button class="btn btn-secondary px-8" @click="${() => triggerBanner('info')}">Refresh State</button>`
                             )}
+                        `))}
+
+                        <!-- Floating UI Menus & Split Buttons -->
+                        ${adwGroup("Menus & Split Buttons", adwCard(html`
+                            <div class="space-y-4">
+                                <p class="text-sm text-slate-500">
+                                    Dropdown menus positioned with <code>floating-ui</code>
+                                    (<code>computePosition</code> + <code>autoUpdate</code> +
+                                    <code>flip</code> + <code>shift</code> + <code>offset</code>).
+                                </p>
+
+                                <!-- Menu Button -->
+                                <div class="flex items-center gap-4">
+                                    ${adwMenuButton(
+                                        "Actions",
+                                        html`
+                                            ${adwMenuItem("Download", () => triggerBanner("success"))}
+                                            ${adwMenuItem("Duplicate", () => triggerBanner("info"))}
+                                            ${adwMenuSeparator()}
+                                            ${adwMenuItem("Delete", () => triggerBanner("error"), false, html`
+                                                <svg class="text-red-500" xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+                                                    <path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" />
+                                                </svg>
+                                            `)}
+                                            ${adwMenuItem("Disabled", () => {}, true)}
+                                        `
+                                    )}
+
+                                    <!-- Split Button -->
+                                    ${adwSplitButton(
+                                        "Save",
+                                        () => setSplitCount((c) => c + 1),
+                                        html`
+                                            ${adwMenuItem("Save As…", () => triggerBanner("info"))}
+                                            ${adwMenuItem("Save All", () => triggerBanner("success"))}
+                                            ${adwMenuSeparator()}
+                                            ${adwMenuItem("Save a Copy…", () => triggerBanner("info"))}
+                                        `
+                                    )}
+                                    <span class="text-sm text-slate-500">Saved ${splitCount} time(s)</span>
+                                </div>
+                            </div>
                         `))}
 
                         <!-- Standard Elements (Native Styled) -->

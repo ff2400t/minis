@@ -314,3 +314,119 @@ input:focus, textarea:focus, select:focus {
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
+
+/* ============================================================
+   Libadwaita Menu / Popover
+   ============================================================ */
+.adw-menu-button-wrapper {
+  display: inline-flex;
+  flex-direction: column;
+  position: relative;
+  z-index: 10;
+}
+
+.adw-menu {
+  position: absolute;
+  z-index: 50;
+  min-width: 180px;
+  max-width: 400px;
+  background-color: var(--adw-card-bg);
+  border: 1px solid var(--adw-card-border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-lg);
+  padding: 4px 0;
+  margin-top: 6px;
+  outline: none;
+  animation: menu-fade-in 0.15s ease-out;
+}
+
+@keyframes menu-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.adw-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--adw-window-fg);
+  background-color: transparent;
+  border: none;
+  cursor: pointer;
+  border-radius: 0;
+  width: 100%;
+  text-align: left;
+  transition: background-color 0.1s, color 0.1s;
+  white-space: nowrap;
+}
+
+.adw-menu-item:not(:disabled):hover {
+  background-color: var(--adw-accent-bg);
+  color: var(--adw-accent-fg);
+}
+
+.adw-menu-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.adw-menu-item svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.adw-menu-separator {
+  height: 1px;
+  background-color: var(--adw-card-border);
+  border: none;
+  margin: 4px 0;
+}
+
+/* ============================================================
+   Libadwaita Split Button
+   ============================================================ */
+.adw-split-button {
+  display: inline-flex;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  overflow: hidden;
+}
+
+.adw-split-button__action {
+  flex: 1;
+  border-radius: 0;
+  border-right: 1px solid var(--adw-card-border);
+  text-align: left;
+  justify-content: flex-start;
+  padding: 6px 12px;
+}
+
+.adw-split-button__action:hover {
+  background-color: rgba(37, 99, 235, 0.1);
+}
+
+.adw-split-button__toggle {
+  border-radius: 0;
+  padding: 6px 10px;
+  min-width: 34px;
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.adw-split-button__toggle svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
