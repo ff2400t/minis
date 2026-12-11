@@ -21,22 +21,26 @@ export function workbookToBlobUrl(wb) {
 }
 
 /**
- * Coerce a cell value: if it's a string that looks like a plain number
- * (no leading zeros, no scientific notation, round-trips cleanly),
+ * Coerce a cell value: if it's a string that looks like a plain number,
  * return a real JavaScript number so Excel treats it as numeric.
  * Otherwise return the value unchanged.
+ *
+ * Leading zeros ("0123"), scientific notation ("1e3"), and non-numeric
+ * strings are preserved as-is to avoid silent data corruption.
  *
  * @param {any} val
  * @returns {any}
  */
-function coerceCellValue(val) {
+export function coerceCellValue(val) {
   if (typeof val !== "string" || val.trim() === "") return val;
   const trimmed = val.trim();
+  // Reject scientific notation
+  if (/[eE]/.test(trimmed)) return val;
+  // Try to parse as a number
   const num = Number(trimmed);
   if (Number.isNaN(num)) return val;
-  // Round-trip check rejects "0123" (->"123"), "12.0" (->"12"),
-  // "1e10" (->"10000000000"), and values with surrounding whitespace.
-  if (String(num) !== trimmed) return val;
+  // Reject leading zeros (e.g. "0123", "007") but allow "0" and "0.5"
+  if (/^0\d/.test(trimmed)) return val;
   return num;
 }
 
@@ -47,7 +51,7 @@ function coerceCellValue(val) {
  * @param {any[][]} rows
  * @returns {any[][]}
  */
-function coerceMatrix(rows) {
+export function coerceMatrix(rows) {
   return rows.map((row) => row.map((cell) => coerceCellValue(cell)));
 }
 

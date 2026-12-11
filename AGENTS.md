@@ -158,6 +158,86 @@ When adding a new tool to the suite:
 - **Batch Processing**: Use [`pages/components/batch-processor.js`](file:///data/data/com.termux/files/home/repo/minis/pages/components/batch-processor.js) for multi-file operations to provide consistent progress feedback (`PENDING` -> `PROCESSING` -> `COMPLETED` / `ERROR`).
 - **Decouple Processing from UI**: Isolate parsing logic and regex engines in vanilla JS modules (e.g., [`pages/data-extractor.js`](file:///data/data/com.termux/files/home/repo/minis/pages/data-extractor.js)) to allow unit testing outside the browser.
 
+### 5.4. Haunted Components
+
+#### 5.4.1. Custom Elements (registered components)
+
+Haunted turns plain JavaScript functions into reactive Web Components. The `component()` wrapper from [`pages/vendor/haunted.js`](file:///data/data/com.termux/files/home/repo/minis/pages/vendor/haunted.js) creates a custom element class that re-renders whenever hook state (`useState`, `useReducer`, etc.) changes.
+
+**Key rules:**
+
+- **Always use `{ useShadowDOM: false }`**: This repo never uses shadow DOM. Styles from `unified-theme.css` and `utils.css` must penetrate the component, which only works with light DOM.
+  ```javascript
+  customElements.define("my-tool-app", component(MyToolApp, { useShadowDOM: false }));
+  ```
+
+- **Register the custom element**: Every haunted component must be registered with `customElements.define()`. The HTML entry file references it by tag name (e.g. `<my-tool-app></my-tool-app>`).
+
+- **State changes auto-trigger re-renders**: Unlike manual `render()` calls, Haunted re-renders the component function automatically when `useState`/`useReducer` state changes. Do not call `render()` manually inside the component body.
+
+- **Use `useEffect` for side effects and cleanup**: DOM subscriptions, `autoUpdate` (Floating UI), Blob URL revocation, event listeners — all go in `useEffect` with a cleanup return:
+  ```javascript
+  useEffect(() => {
+    const subscription = someAPI.subscribe(() => { ... });
+    return () => subscription.unsubscribe();
+  }, [dependency]);
+  ```
+
+- **Use `useRef` for non-reactive values**: Values that should persist across renders but not trigger re-renders (DOM refs, class instances, `autoUpdate` cleanup functions) go in `useRef`.
+
+- **Prefer `useReducer` over scattered `useState`**: Tools with multiple related state fields (parsed data, template file, output mode, generation status) should use a single `useReducer` with a state object, matching the pattern in `merge-excel.js`, `ocr-pdf.js`, `pdf-data-extractor.js`, and `docx-templater.html`.
+
+- **No module-scoped Haunted hooks**: Hooks (`useState`, `useReducer`, `useEffect`, `useRef`) only work inside the component function passed to `component()`. Never call them at module scope.
+
+#### 5.4.2. Virtual Components (unregistered, composable)
+
+Haunted also supports **virtual components** — component functions wrapped with `component()` that are **not** registered via `customElements.define()`. Instead, they are called directly as functions inside other components' templates to produce lit-html output.
+
+Use virtual components when you need stateful, reusable UI pieces that don't warrant their own custom element tag:
+
+```javascript
+import { component, useState } from "/vendor/haunted.js";
+import { html } from "/vendor/lit-html.js";
+
+function SearchFilter() {
+  const [query, setQuery] = useState("");
+
+  return html`
+    <div class="adw-row">
+      <label>Search</label>
+      <input type="text" .value="${query}" @input="${(e) => setQuery(e.target.value)}">
+    </div>
+  `;
+}
+
+const SearchFilterVirtual = component(SearchFilter, { useShadowDOM: false });
+
+function MyToolApp() {
+  return html`
+    <app-layout title="My Tool">
+      <!-- Call the virtual component directly — no custom element tag -->
+      ${SearchFilterVirtual()}
+    </app-layout>
+  `;
+}
+
+customElements.define("my-tool-app", component(MyToolApp, { useShadowDOM: false }));
+```
+
+**Key differences from custom elements:**
+
+| Custom Element | Virtual Component |
+|---|---|
+| `customElements.define("tag", component(fn))` | `const Virtual = component(fn)` — no registration |
+| Used as `<tag></tag>` in HTML | Used as `Virtual()` inside another component's template |
+| Has its own DOM element boundary | Renders inline inside the parent's lit-html tree |
+| Good for top-level app shells | Good for reusable stateful UI fragments |
+
+- **Virtual components support all hooks** (`useState`, `useReducer`, `useEffect`, `useRef`) just like custom elements.
+- **Each instance maintains its own state** — calling `SearchFilterVirtual()` twice creates two independent state copies.
+- **Never call a virtual component at module scope** — call it inside a component function's returned template so Haunted can track it for re-renders.
+- **Use `{ useShadowDOM: false }`** even for virtual components for consistency with the repo's light-DOM-only styling model.
+
 ---
 
 ## 6. Known Anti-Patterns
@@ -177,10 +257,33 @@ The following patterns are explicitly forbidden in this repo. They cause crashes
 ## 7. Testing & Type Safety
 
 ### 7.1. Running Unit Tests
-Tests use the built-in Node.js test runner:
+Tests use the built-in Node.js test runner.
+
+**Recommended — use the test runner script:**
 ```bash
-node --test tests/data-parser.test.js
+./run-tests.sh              # Run all tests
+./run-tests.sh data-parser  # Run only tests matching "data-parser"
+./run-tests.sh xlsx-utils   # Run only tests matching "xlsx-utils"
 ```
+
+**Manual — run Node directly:**
+```bash
+# Standard tests (no special loader needed)
+node --test tests/
+
+# xlsx-utils tests require --experimental-loader because they import
+# root-relative modules (/utils/table-utils.js) that resolve only in the browser:
+node --experimental-loader tests/loader.mjs --test tests/xlsx-utils.test.js
+```
+
+**Test files:**
+| File | What it tests | Notes |
+|------|--------------|-------|
+| `tests/data-parser.test.js` | Built-in parsers in `pages/data-extractor.js` | Tests parse GST/TDS/Challan PDF receipts; fixtures in `tests/test.json` |
+| `tests/xlsx-utils.test.js` | `pages/utils/xlsx-utils.js` (Excel export coercion) | Requires `--experimental-loader tests/loader.mjs` |
+| `tests/tabula-utils.test.js` | `pages/utils/table-utils.js` | |
+| `tests/tabula-row-bands.test.js` | `pages/tabula-row-bands.js` | |
+
 When updating document extraction rules or regexes in `pages/data-extractor.js`, verify existing fixtures and add new test cases in [`tests/test.json`](file:///data/data/com.termux/files/home/repo/minis/tests/test.json).
 
 ### 7.2. Type Checking
