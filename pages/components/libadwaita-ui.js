@@ -130,10 +130,10 @@ export const lwBanner = (message, type = 'info', onClose = null) => {
  * Libadwaita Segmented Control
  */
 export const lwSegmentedControl = (options, width = "120px") => html`
-  <div class="segmented-control" style="width: ${width}">
+  <div class="lw-segmented-control" style="width: ${width}">
     ${options.map(opt => html`
       <button
-        class="segmented-button ${classMap({ active: opt.active })}"
+        class="lw-segmented-button ${classMap({ active: opt.active })}"
         @click="${opt.onClick}"
       >${opt.label}</button>
     `)}
@@ -672,10 +672,10 @@ export const lwTooltip = (tipText, placement = 'top', content) => html`
 export const lwTabs = (tabs, activeId = null) => {
   const [active, setActive] = useState(activeId || tabs[0]?.label || "");
   return html`
-    <div class="lw-tabs">
+    <div class="lw-segmented-control">
       ${tabs.map(t => html`
         <button
-          class="lw-tab ${classMap({ active: active === t.label })}"
+          class="lw-segmented-button ${classMap({ active: active === t.label })}"
           @click="${() => setActive(t.label)}"
         >
           ${t.label}
