@@ -23,9 +23,10 @@ All AI agents and contributors must follow the architectural patterns, styling c
 │   │   ├── app-layout.js         # Shell with Libadwaita header bar and utility drawer
 │   │   ├── batch-processor.js    # Multi-file batch queue, status & progress UI
 │   │   ├── drop-zone.js          # Drag-and-drop file upload target
+│   │   ├── libadwaita-ui.js      # Libadwaita UI components (lwCard, lwGroup, etc.)
 │   │   ├── simple-table.js       # Reusable data table component
 │   │   ├── status-message.js     # Banner alerts (info, success, error)
-│   │   └── ui.js                 # Libadwaita functional UI helpers (adwCard, adwGroup, etc.)
+│   │   └── ui.js                 # Legacy UI helpers (adwCard, adwGroup, etc.) — being migrated to libadwaita-ui.js
 │   ├── vendor/                   # Vendored client libraries & TypeScript definitions
 │   │   ├── haunted.js            # React-like hooks for Web Components
 │   │   ├── haunted.d.ts          # Haunted type definitions
@@ -34,9 +35,9 @@ All AI agents and contributors must follow the architectural patterns, styling c
 │   │   └── nd-switch.css         # Toggle switch styling
 │   ├── data-extractor.js         # Document parser definitions (GST, TDS, Challans)
 │   ├── index.html                # Central mini-tools catalog & dashboard
-│   ├── ui-showcase.html          # Living component showcase & design system reference
-│   ├── unified-theme.css         # Libadwaita / GNOME CSS tokens and shared styles
-│   ├── utils.css                 # Helper utilities and base CSS
+│   ├── libadwaita.css            # Standalone Libadwaita CSS library (design tokens + component styles, imports utils.css)
+│   ├── libadwaita-showcase.html  # Interactive Libadwaita component gallery
+│   ├── utils.css                 # Helper utilities and base CSS (Tailwind-like classes)
 │   └── *.html / *.js             # Individual standalone tools
 ├── tests/                        # Node.js native test suite
 │   ├── data-parser.test.js       # Parser unit tests using node:test
@@ -54,7 +55,7 @@ All AI agents and contributors must follow the architectural patterns, styling c
 |---|---|---|
 | **Reactive Web Components** | [Haunted](https://github.com/matthewp/haunted) | Vendored in `pages/vendor/haunted.js`. Provides `component`, `useState`, `useReducer`, `useRef`, `useMemo`, `useCallback`. |
 | **HTML Templating** | [lit-html](https://lit.dev/docs/templates/overview/) | Vendored in `pages/vendor/lit-html.js`. Provides `html`, `render`, `when`, `nothing`, `classMap`, `styleMap`. |
-| **Styling & Theme** | Tailwind CSS CDN + Libadwaita Theme | Loaded via `<script src="https://cdn.tailwindcss.com"></script>` + `unified-theme.css`. |
+| **Styling & Theme** | Libadwaita CSS (`libadwaita.css`) + `utils.css` | `libadwaita.css` imports `utils.css` for all utility classes. No Tailwind CDN. |
 | **Type Checking** | JSDoc + `jsconfig.json` | Run type checking through TypeScript/VS Code JSDoc definitions (`checkJs: true`, `strict: true`). |
 | **Heavy Processing Libraries** | Browser CDNs (cdnjs, unpkg, jsdelivr) | e.g. PDF.js, Tesseract.js, docx, SheetJS (xlsx), etc. |
 
@@ -62,7 +63,7 @@ All AI agents and contributors must follow the architectural patterns, styling c
 
 ## 4. Design System & UI Conventions (Libadwaita / GNOME)
 
-All tools must adhere to the **Libadwaita** design aesthetic. Refer to [`pages/ui-showcase.html`](file:///data/data/com.termux/files/home/repo/minis/pages/ui-showcase.html) as the interactive reference implementation.
+All tools must adhere to the **Libadwaita** design aesthetic. Refer to [`pages/libadwaita-showcase.html`](file:///data/data/com.termux/files/home/repo/minis/pages/libadwaita-showcase.html) as the interactive reference implementation.
 
 ### 4.1. Layout Shell (`<app-layout>`)
 Use `<app-layout>` to wrap each application:
@@ -77,17 +78,36 @@ Use `<app-layout>` to wrap each application:
 </app-layout>
 ```
 
-### 4.2. Functional UI Helpers ([`pages/components/ui.js`](file:///data/data/com.termux/files/home/repo/minis/pages/components/ui.js))
+### 4.2. Functional UI Helpers ([`pages/components/libadwaita-ui.js`](file:///data/data/com.termux/files/home/repo/minis/pages/components/libadwaita-ui.js))
 Import and compose declarative UI elements rather than writing custom HTML tables or cards:
-- `adwGroup(title, content)`: Creates a Libadwaita section with an uppercase section header.
-- `adwCard(content)`: Rounded, bordered card container.
-- `adwRow(title, subtitle, action)`: Standard preference/action row.
-- `adwExpanderRow(title, subtitle, isExpanded, onToggle, content)`: Accordion-style expander row.
-- `adwEntryRow(title, value, onInput, placeholder, maxWidth)`: Label with inline input field.
-- `adwSegmentedControl(items, width)`: Pill-shaped segmented option switcher.
-- `adwStatusPage(icon, title, description, action)`: Centered empty state or success landing page.
-- `adwBanner(message, type, onClose)`: Top notification banner (`'info'`, `'success'`, `'error'`).
-- `adwBadge(text, color)`: Pill badge for counters and status tags.
+- `lwCard(content)`: Rounded, bordered card container.
+- `lwGroup(title, content)`: Creates a Libadwaita section with an uppercase section header.
+- `lwRow(title, subtitle, action)`: Standard preference/action row.
+- `lwExpanderRow(title, subtitle, isExpanded, onToggle, content)`: Accordion-style expander row.
+- `lwEntryRow(title, value, onInput, placeholder, maxWidth)`: Label with inline input field.
+- `lwSegmentedControl(items, width)`: Pill-shaped segmented option switcher.
+- `lwStatusPage(icon, title, description, action)`: Centered empty state or success landing page.
+- `lwBanner(message, type, onClose)`: Top notification banner (`'info'`, `'success'`, `'error'`).
+- `lwBadge(text, color)`: Pill badge for counters and status tags.
+- `lwSpinner(size)`: Loading indicator.
+- `lwHeaderBar(title, start, end)`: Top bar with title and action buttons.
+- `lwDialog(open, title, content, actions, onClose)`: Modal dialog.
+- `lwToast(message, type, duration, onClose)`: Toast notification.
+- `lwTabs(tabs, activeId)`: Tabbed interface with panels.
+- `lwViewSwitcher(items, value)`: Pill-shaped toggle for switching views.
+- `lwProgressBar(label, value, subtitle)`: Progress bar.
+- `lwSwitchRow(label, checked, onChange, subtitle)`: Switch form row.
+- `lwCheckboxRow(label, checked, onChange, subtitle)`: Checkbox form row.
+- `lwRadioGroup(label, options, value, onChange, subtitle)`: Radio group form row.
+- `lwSelectRow(label, options, value, onChange, subtitle)`: Select form row.
+- `lwSliderRow(label, value, min, max, onChange, subtitle)`: Slider form row.
+- `lwSpinButtonRow(label, value, min, max, onChange, subtitle)`: Spin button form row.
+- `lwMenuButton(label, menuItems, ...)`: Dropdown menu button.
+- `lwSplitButton(label, action, menuItems, ...)`: Split button with menu.
+- `lwMenuItem(label, onClick, disabled, icon)`: Menu item.
+- `lwMenuSeparator()`: Menu separator.
+- `lwWrapBox(children)`: Flow layout container for chip-like items.
+- `lwWrapBoxItem(icon, label, onClick, selected)`: Chip item inside a wrap box.
 
 ### 4.3. Standard Element Classes
 - **Buttons**:
@@ -112,9 +132,8 @@ When adding a new tool to the suite:
      <meta charset="UTF-8">
      <meta name="viewport" content="width=device-width, initial-scale=1.0">
      <title>My Mini Tool</title>
-     <link rel="stylesheet" href="/unified-theme.css">
+     <link rel="stylesheet" href="/libadwaita.css">
      <link rel="stylesheet" href="/vendor/nd-switch.css">
-     <script src="https://cdn.tailwindcss.com"></script>
      <script type="module" src="/components/app-layout.js"></script>
    </head>
    <body>
@@ -127,7 +146,7 @@ When adding a new tool to the suite:
    ```javascript
    import { html } from "/vendor/lit-html.js";
    import { component, useState } from "/vendor/haunted.js";
-   import { adwCard, adwGroup, adwRow } from "/components/ui.js";
+   import { lwCard, lwGroup, lwRow } from "/components/libadwaita-ui.js";
 
    function MyToolApp() {
      const [status, setStatus] = useState("Ready");
@@ -135,8 +154,8 @@ When adding a new tool to the suite:
      return html`
        <app-layout title="My Mini Tool">
          <div class="max-w-4xl mx-auto p-6 space-y-6">
-           ${adwGroup("Configuration", adwCard(html`
-             ${adwRow("Current Status", status)}
+           ${lwGroup("Configuration", lwCard(html`
+             ${lwRow("Current Status", status)}
            `))}
          </div>
        </app-layout>
@@ -166,7 +185,7 @@ Haunted turns plain JavaScript functions into reactive Web Components. The `comp
 
 **Key rules:**
 
-- **Always use `{ useShadowDOM: false }`**: This repo never uses shadow DOM. Styles from `unified-theme.css` and `utils.css` must penetrate the component, which only works with light DOM.
+- **Always use `{ useShadowDOM: false }`**: This repo never uses shadow DOM. Styles from `libadwaita.css` and `utils.css` must penetrate the component, which only works with light DOM.
   ```javascript
   customElements.define("my-tool-app", component(MyToolApp, { useShadowDOM: false }));
   ```
@@ -203,7 +222,7 @@ function SearchFilter() {
   const [query, setQuery] = useState("");
 
   return html`
-    <div class="adw-row">
+    <div class="lw-row">
       <label>Search</label>
       <input type="text" .value="${query}" @input="${(e) => setQuery(e.target.value)}">
     </div>
@@ -245,10 +264,10 @@ customElements.define("my-tool-app", component(MyToolApp, { useShadowDOM: false 
 The following patterns are explicitly forbidden in this repo. They cause crashes, inconsistent UI, or maintenance debt:
 
 - **Unbounded `Promise.all` on heavy tasks**: Do not run multiple PDF decodes, OCR jobs, or image manipulations in parallel with `Promise.all`. This crashes mobile and low-memory browser tabs. Process jobs sequentially or use `batch-processor.js`.
-- **Custom HTML tables / ad-hoc cards**: Do not write raw `<table>` markup or hand-rolled card containers. Use `simple-table.js`, `adwCard`, `adwGroup`, and `adwRow` from `pages/components/ui.js`.
-- **Tailwind CDN in HTML entry files**: Do not add `<script src="https://cdn.tailwindcss.com"></script>`. `unified-theme.css` already imports `utils.css`, which provides all Tailwind-like utility classes (`.flex`, `.p-4`, `.text-blue-600`, etc.).
+- **Custom HTML tables / ad-hoc cards**: Do not write raw `<table>` markup or hand-rolled card containers. Use `simple-table.js`, `lwCard`, `lwGroup`, and `lwRow` from `pages/components/libadwaita-ui.js`.
+- **Tailwind CDN in HTML entry files**: Do not add `<script src="https://cdn.tailwindcss.com"></script>`. `libadwaita.css` imports `utils.css`, which provides all Tailwind-like utility classes (`.flex`, `.p-4`, `.text-blue-600`, etc.).
 - **Module-scoped heavy library imports**: Do not load PDF.js, Tesseract.js, SheetJS, or similar CDN scripts at module scope if the user may never use that feature. Lazy-load them inside event handlers to improve initial paint time.
-- **Inline ad-hoc styles**: Never write custom CSS that duplicates Libadwaita tokens. Use CSS variables from `unified-theme.css` (e.g. `var(--adw-card-bg)`, `var(--adw-accent-bg)`) instead of hardcoded hex colors.
+- **Inline ad-hoc styles**: Never write custom CSS that duplicates Libadwaita tokens. Use CSS variables from `libadwaita.css` (e.g. `var(--adw-card-bg)`, `var(--adw-accent-bg)`) instead of hardcoded hex colors.
 - **Skipping dashboard registration**: Every new `.html` tool added under `pages/` must be linked from `pages/index.html`.
 - **Relative vendor paths**: Imports must use root-relative paths like `/vendor/lit-html.js`, never `./vendor/` or `../../vendor/`, because Cloudflare Pages serves from the root.
 
@@ -297,7 +316,7 @@ Type checking is powered by TypeScript via JSDoc and [`jsconfig.json`](file:///d
 ## 8. Rules for AI Agents
 
 1. **Do Not Introduce Node Build Steps**: Do not add Vite, Webpack, esbuild, Babel, or npm dependencies to the runtime. All code in `pages/` must run directly in modern browsers via native ES module imports.
-2. **Respect the Libadwaita Design Language**: Never create discordant ad-hoc styles. Re-use components from `pages/components/ui.js` and CSS variables from `unified-theme.css`.
+2. **Respect the Libadwaita Design Language**: Never create discordant ad-hoc styles. Re-use components from `pages/components/libadwaita-ui.js` and CSS variables from `pages/libadwaita.css`.
 3. **Keep `pages/index.html` Synchronized**: Any new `.html` tool added under `pages/` must be cataloged in the dashboard.
 4. **Preserve Absolute Vendor Paths**: Imports must use root-relative paths like `/vendor/lit-html.js` and `/vendor/haunted.js` because pages are served from the root of Cloudflare Pages.
 5. **Always Keep Documented Tests Passing**: Verify test regressions in `tests/` whenever changing parsing logic.

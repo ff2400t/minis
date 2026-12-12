@@ -82,6 +82,73 @@
 }
 
 /* ========================================================================
+   Design Tokens (Dark) — applied via [data-theme="dark"] on <html>
+   ======================================================================== */
+[data-theme="dark"] {
+  /* ---- Adwaita / Libadwaita Colors (GNOME HIG Dark Palette) ---- */
+  --adw-window-bg: #1e1e1e;
+  --adw-window-fg: rgba(255, 255, 255, 0.87);
+  --adw-view-bg: #2a2a2a;
+  --adw-view-fg: #e0e0e0;
+  --adw-header-bg: #2e2e2e;
+  --adw-accent-bg: #4d96ff;
+  --adw-accent-fg: #ffffff;
+  --adw-accent-hover: #6aabff;
+  --adw-accent-active: #3a7edb;
+  --adw-card-bg: #2a2a2a;
+  --adw-card-border: color-mix(in srgb, currentColor 12%, transparent);
+  --adw-destructive-bg: #e53935;
+  --adw-destructive-fg: #ffffff;
+  --adw-destructive-hover: #ff5252;
+  --adw-success-bg: #43a047;
+  --adw-success-fg: #ffffff;
+  --adw-success-hover: #4caf50;
+  --adw-warning-bg: #fb8c00;
+  --adw-warning-fg: #ffffff;
+  --adw-warning-hover: #ff9800;
+  --adw-info-bg: #29b6f6;
+  --adw-info-fg: #ffffff;
+  --adw-info-hover: #4fc3f7;
+
+  /* Border opacity variable used by color-mix box shadows */
+  --border-opacity: 12%;
+
+  /* ---- Box Shadows (per spec: color-mix) ---- */
+  --shadow-sm: 0 1px 2px 0 color-mix(in srgb, currentColor var(--border-opacity), transparent);
+  --shadow-md: 0 4px 6px -1px color-mix(in srgb, currentColor 16%, transparent);
+  --shadow-lg: 0 10px 15px -3px color-mix(in srgb, currentColor 20%, transparent);
+  --shadow-xl: 0 20px 25px -5px color-mix(in srgb, currentColor 24%, transparent);
+
+  /* ---- Border Radius ---- */
+  --radius: 6px;
+  --radius-lg: 12px;
+  --radius-full: 9999px;
+
+  /* ---- Legacy Compatibility Mappings ---- */
+  --primary: var(--adw-accent-bg);
+  --primary-light: #2c3e50;
+  --primary-hover: var(--adw-accent-hover);
+  --primary-active: var(--adw-accent-active);
+  --secondary: #9e9e9e;
+  --secondary-hover: #bdbdbd;
+  --accent: var(--adw-accent-bg);
+  --danger: var(--adw-destructive-bg);
+  --danger-hover: var(--adw-destructive-hover);
+  --warning: var(--adw-warning-bg);
+  --info: var(--adw-info-bg);
+  --success: var(--adw-success-bg);
+
+  --text-main: var(--adw-window-fg);
+  --text-muted: rgba(255, 255, 255, 0.54);
+  --text-on-primary: var(--adw-accent-fg);
+
+  --bg-main: var(--adw-window-bg);
+  --bg-card: var(--adw-card-bg);
+  --border-color: var(--adw-card-border);
+  --border-focus: var(--adw-accent-bg);
+}
+
+/* ========================================================================
    Base / Reset
    ======================================================================== */
 * {

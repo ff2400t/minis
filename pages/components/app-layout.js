@@ -1,4 +1,5 @@
 import { html, render } from "/vendor/lit-html.js";
+import "/components/theme-toggle.js";
 
 export class AppLayout extends HTMLElement {
   constructor() {
@@ -109,6 +110,25 @@ export class AppLayout extends HTMLElement {
         .utility-toggle.active {
           background-color: var(--adw-accent-bg);
           color: var(--adw-accent-fg);
+        }
+        
+        .theme-toggle {
+          position: absolute;
+          right: 48px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          background: none;
+          border: none;
+          color: var(--adw-window-fg);
+          padding: 6px;
+          border-radius: 6px;
+          cursor: pointer;
+          transition: background-color 0.2s, color 0.2s;
+        }
+        
+        .theme-toggle:hover {
+          background-color: rgba(0, 0, 0, 0.05);
         }
         
         .logo-icon {
@@ -263,6 +283,11 @@ export class AppLayout extends HTMLElement {
                 </svg>
               </button>
             `}
+          <button class="theme-toggle" onclick="toggleTheme()" title="Toggle Dark/Light Theme">
+            <svg class="logo-icon" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+            </svg>
+          </button>
         </div>
       </header>
       <div class="layout-body">
