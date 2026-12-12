@@ -8,7 +8,7 @@
    Box shadows: color-mix(in srgb, currentColor var(--border-opacity), transparent)
    ======================================================================== */
 
-/* Import Tailwind-like utility classes (same as unified-theme.css) */
+/* Import Tailwind-like utility classes */
 @import url("/utils.css");
 
 /* Import Inter font from Google Fonts */
@@ -59,6 +59,7 @@
 
   /* ---- Legacy Compatibility Mappings ---- */
   --primary: var(--adw-accent-bg);
+  --primary-light: #d6e6f8;
   --primary-hover: var(--adw-accent-hover);
   --primary-active: var(--adw-accent-active);
   --secondary: #6c6c6c;
@@ -1141,6 +1142,31 @@ select:focus {
 
 .data-table tr:hover td {
   background-color: color-mix(in srgb, currentColor 4%, transparent);
+}
+
+/* Specialized Table Rows (from Data Extractor) */
+.data-table .file-row td {
+  background-color: var(--table-file-row-bg, var(--primary-light)) !important;
+  font-weight: bold;
+  color: var(--table-file-row-text, #1e3a8a);
+  border-top: 2px solid var(--primary);
+  font-size: 1rem;
+}
+
+.data-table .meta-cell {
+  background-color: var(--table-meta-bg, rgba(53, 132, 228, 0.05)) !important;
+  color: var(--table-meta-text, #0369a1);
+}
+
+.meta-col-header {
+  background-color: var(--primary-light) !important;
+  color: #1e40af !important;
+  border-bottom: 2px solid var(--adw-accent-bg) !important;
+}
+
+.meta-col-cell {
+  background-color: rgba(53, 132, 228, 0.05) !important;
+  color: #0369a1;
 }
 
 /* ========================================================================

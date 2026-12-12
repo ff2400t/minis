@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Excel to Docx Templater</title>
-    <link rel="stylesheet" href="/unified-theme.css">
+    <link rel="stylesheet" href="/libadwaita.css">
     <link rel="stylesheet" href="/vendor/nd-switch.css">
     <script type="module" src="/components/app-layout.js"></script>
     <script src="https://unpkg.com/pizzip@3.1.4/dist/pizzip.js"></script>
@@ -70,13 +70,13 @@
     <script type="module">
       import { html, render, nothing } from "/vendor/lit-html.js";
       import {
-        adwBadge,
-        adwBanner,
-        adwCard,
-        adwExpanderRow,
-        adwGroup,
-        adwRow,
-      } from "/components/ui.js";
+        lwBadge,
+        lwBanner,
+        lwCard,
+        lwExpanderRow,
+        lwGroup,
+        lwRow,
+      } from "/components/libadwaita-ui.js";
       import "/components/status-message.js";
 
       // --- Helpers ---
@@ -642,26 +642,26 @@
               </button>
             </div>
             ${s.hint
-              ? adwBanner(s.hint, "info", () => dispatch({ type: "CLEAR_HINT" }))
+              ? lwBanner(s.hint, "info", () => dispatch({ type: "CLEAR_HINT" }))
               : nothing}
 
             ${s.error
-              ? adwBanner(s.error, "error", () =>
+              ? lwBanner(s.error, "error", () =>
                 dispatch({ type: "GENERATION_ERROR", error: "" })
               )
               : nothing}
 
-            ${adwGroup(
+            ${lwGroup(
               "1. Source Data",
-              adwCard(html`
+              lwCard(html`
                 <div class="p-4 space-y-3">
                   <div class="flex items-center justify-between">
                     <span class="text-sm font-medium text-slate-700">
                       Paste Excel / Google Sheets data (Header row required)
                     </span>
                     ${hasData
-                      ? adwBadge(`${s.parsedData.length} rows`)
-                      : adwBadge("Waiting for data")}
+                      ? lwBadge(`${s.parsedData.length} rows`)
+                      : lwBadge("Waiting for data")}
                   </div>
                   <textarea
                     class="w-full rounded-lg border border-slate-200 p-3 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -677,7 +677,7 @@
                 ${withDisabledHint(
                   !hasData,
                   "Paste your Excel/Sheets data (with a header row) above to preview rows and template keys.",
-                  adwExpanderRow(
+                  lwExpanderRow(
                     "Data Preview",
                     hasData
                       ? `${s.parsedData.length} rows, ${s.headers.length} columns detected`
@@ -690,10 +690,10 @@
               `),
             )}
 
-            ${adwGroup(
+            ${lwGroup(
               "2. Template & Output Settings",
-              adwCard(html`
-                ${adwRow(
+              lwCard(html`
+                ${lwRow(
                   "Docx Template",
                   s.templateFile
                     ? html`Selected: <strong>${s.templateFile.name}</strong>`
@@ -715,7 +715,7 @@
                   `,
                 )}
 
-                ${adwRow(
+                ${lwRow(
                   "Output Format",
                   isPdf
                     ? "Note: Browser PDF conversion uses HTML rendering—please check generated PDFs for any layout differences."
@@ -743,7 +743,7 @@
                   !hasData
                     ? "Paste your Excel/Sheets data in Step 1 first so column names can be detected."
                     : "Filename column is only used when generating multiple files in a ZIP.",
-                  adwRow(
+                  lwRow(
                     "Filename Column",
                     "Column used to name each file in the ZIP",
                     html`
@@ -772,10 +772,10 @@
               `),
             )}
 
-            ${adwGroup(
+            ${lwGroup(
               "3. Generate & Download",
-              adwCard(html`
-                ${adwRow(
+              lwCard(html`
+                ${lwRow(
                   "Generate Documents",
                   !hasData
                     ? "Waiting for source data in Step 1"

@@ -4,13 +4,13 @@ import "/components/drop-zone.js";
 import "/components/simple-table.js";
 import "/components/status-message.js";
 import {
-  adwBadge,
-  adwCard,
-  adwEntryRow,
-  adwGroup,
-  adwRow,
-  adwSegmentedControl,
-} from "/components/ui.js";
+  lwBadge,
+  lwCard,
+  lwEntryRow,
+  lwGroup,
+  lwRow,
+  lwSegmentedControl,
+} from "/components/libadwaita-ui.js";
 import { sanitizeSheetName } from "/utils/table-utils.js";
 import { workbookToBlobUrl } from "/utils/xlsx-utils.js";
 
@@ -382,13 +382,13 @@ function ExcelUnifiedApp() {
   return html`
     <app-layout title="Excel Combiner & Consolidator">
       <div class="space-y-6">
-        ${adwGroup("Mode & Files", adwCard(html`
-          ${adwRow(
+        ${lwGroup("Mode & Files", lwCard(html`
+          ${lwRow(
             "Operation Mode",
             state.mode === "sheets"
               ? "Merge all sheets as separate tabs in one workbook"
               : "Stack matching rows from all sheets into a single sheet",
-            adwSegmentedControl([
+            lwSegmentedControl([
               {
                 label: "Combine Sheets",
                 active: state.mode === "sheets",
@@ -410,15 +410,15 @@ function ExcelUnifiedApp() {
           </div>
         `))}
 
-        ${adwGroup(
+        ${lwGroup(
           state.mode === "sheets" ? "Sheet Combiner Options" : "Row Consolidator Options",
-          adwCard(
+          lwCard(
             state.mode === "sheets"
               ? html`
-                  ${adwRow(
+                  ${lwRow(
                     "Duplicate Sheet Names",
                     "How to rename sheets with identical names across files",
-                    adwSegmentedControl([
+                    lwSegmentedControl([
                       {
                         label: "Prefix File",
                         active: state.collisionMode === "prefix",
@@ -433,7 +433,7 @@ function ExcelUnifiedApp() {
                       },
                     ], "190px")
                   )}
-                  ${adwRow(
+                  ${lwRow(
                     "Skip Empty Sheets",
                     "Omit worksheets that contain no cells",
                     html`
@@ -452,7 +452,7 @@ function ExcelUnifiedApp() {
                   )}
                 `
               : html`
-                  ${adwEntryRow(
+                  ${lwEntryRow(
                     "Target Header Anchor",
                     state.headerAnchor,
                     (e) =>
@@ -464,7 +464,7 @@ function ExcelUnifiedApp() {
                     "e.g. Date (blank = first row)",
                     "220px"
                   )}
-                  ${adwEntryRow(
+                  ${lwEntryRow(
                     "Output Sheet Name",
                     state.outputSheetName,
                     (e) =>
@@ -476,7 +476,7 @@ function ExcelUnifiedApp() {
                     "Consolidated",
                     "220px"
                   )}
-                  ${adwRow(
+                  ${lwRow(
                     "Include Source Columns",
                     "Prepend Source File and Source Sheet columns",
                     html`
@@ -493,7 +493,7 @@ function ExcelUnifiedApp() {
                       />
                     `
                   )}
-                  ${adwRow(
+                  ${lwRow(
                     "Skip Empty Rows",
                     "Ignore completely blank rows below the header",
                     html`
@@ -516,12 +516,12 @@ function ExcelUnifiedApp() {
 
         ${when(
           state.files.length > 0,
-          () => adwGroup(
+          () => lwGroup(
             "Selected Files",
-            adwCard(html`
+            lwCard(html`
               <div class="max-h-60 overflow-y-auto">
                 ${state.files.map((file) =>
-                  adwRow(file.name, `${(file.size / 1024).toFixed(1)} KB`, adwBadge("Excel"))
+                  lwRow(file.name, `${(file.size / 1024).toFixed(1)} KB`, lwBadge("Excel"))
                 )}
               </div>
             `)
@@ -587,17 +587,17 @@ function ExcelUnifiedApp() {
               </div>
             </div>
 
-            ${adwGroup(
+            ${lwGroup(
               "Sheet Match Breakdown",
-              adwCard(html`
+              lwCard(html`
                 <div>
                   ${Object.entries(state.metrics.fileSheetMap).map(([filename, sheets]) =>
-                    adwRow(
+                    lwRow(
                       filename,
                       `${sheets.length} sheet(s) matched`,
                       html`
                         <div class="flex gap-1.5 flex-wrap justify-end">
-                          ${sheets.map((s) => adwBadge(`${s.name} (${s.rows})`))}
+                          ${sheets.map((s) => lwBadge(`${s.name} (${s.rows})`))}
                         </div>
                       `
                     )
@@ -610,9 +610,9 @@ function ExcelUnifiedApp() {
 
         ${when(
           state.mode === "consolidate" && state.consolidatedRows.length > 0,
-          () => adwGroup(
+          () => lwGroup(
             "Data Preview (Top 100 Rows)",
-            adwCard(html`
+            lwCard(html`
               <div class="overflow-auto max-h-[500px]">
                 <simple-table .data=${state.consolidatedRows.slice(0, 100)}></simple-table>
               </div>

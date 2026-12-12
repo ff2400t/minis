@@ -12,7 +12,7 @@ import "/components/drop-zone.js";
 import "/components/simple-table.js";
 import "/components/status-message.js";
 import { BUILT_IN_PARSERS, generalDocumentParser } from "/data-extractor.js";
-import { adwBadge, adwCard, adwGroup, adwRow, adwSegmentedControl } from "/components/ui.js";
+import { lwBadge, lwCard, lwGroup, lwRow, lwSegmentedControl } from "/components/libadwaita-ui.js";
 import { stripExtension } from "/utils/table-utils.js";
 import {
   copyToClipboard,
@@ -355,7 +355,7 @@ const renderConsolidatedSummary = (
   /** @type {ConsolidatedTable[]} */ consolidatedTables,
   /** @type {(arg0: string) => any} */ copyTable,
 ) => {
-  return adwGroup("Consolidated Metadata Summary", html`
+  return lwGroup("Consolidated Metadata Summary", html`
     <p class="text-xs text-muted mb-4 ml-3">
       A combined view of metadata across all processed files, grouped by document type.
     </p>
@@ -1493,7 +1493,7 @@ function App() {
     <app-layout title="Universal Data Extractor">
       <div class="relative space-y-6">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          ${adwSegmentedControl([
+          ${lwSegmentedControl([
             {
               label: "📊 Data & Tables",
               active: activeTab === "home",
@@ -1524,7 +1524,7 @@ function App() {
             documents.length > 0 ? () => reparseLoadedDocuments() : null,
           )}
 
-          ${adwGroup("Input", adwCard(html`
+          ${lwGroup("Input", lwCard(html`
             <div class="p-4">
               <drop-zone @file-selected="${(/** @type {CustomEvent} */ e) => {
                 processFiles(e.detail);
@@ -1617,8 +1617,8 @@ function App() {
       </div>
 
       <div slot="utility">
-        ${adwGroup("View Settings", adwCard(html`
-          ${adwRow("Inline Metadata", "Metadata as columns.", html`
+        ${lwGroup("View Settings", lwCard(html`
+          ${lwRow("Inline Metadata", "Metadata as columns.", html`
             <input
               id="inlineMetadata"
               class="nd-switch"
@@ -1628,7 +1628,7 @@ function App() {
             />
           `)}
 
-          ${adwRow("No Duplicate Headers", undefined, html`
+          ${lwRow("No Duplicate Headers", undefined, html`
             <input
               id="excludeRepeatHeaders"
               class="nd-switch"
@@ -1638,7 +1638,7 @@ function App() {
             />
           `)}
 
-          ${adwRow("Hide File Name Row", undefined, html`
+          ${lwRow("Hide File Name Row", undefined, html`
             <input
               id="excludeFileNameRow"
               class="nd-switch"
@@ -1649,8 +1649,8 @@ function App() {
           `)}
         `))}
 
-        ${adwGroup("Display Options", adwCard(html`
-          ${adwRow("Show Details", undefined, html`
+        ${lwGroup("Display Options", lwCard(html`
+          ${lwRow("Show Details", undefined, html`
             <input
               id="isTableVisible"
               class="nd-switch"
@@ -1664,7 +1664,7 @@ function App() {
             />
           `)}
 
-          ${adwRow("Summary Table", undefined, html`
+          ${lwRow("Summary Table", undefined, html`
             <input
               id="isConsolidatedVisible"
               class="nd-switch"
@@ -1738,8 +1738,8 @@ function renderControls(
 ) {
   const isOneShot = selectedParser === "one-shot";
   
-  return adwGroup("Extraction Mode", adwCard(html`
-    ${adwRow(
+  return lwGroup("Extraction Mode", lwCard(html`
+    ${lwRow(
       "One-shot Regex Mode",
       "Use a single ad-hoc regex instead of built-in or custom extractors.",
       html`
@@ -1758,7 +1758,7 @@ function renderControls(
     )}
 
     ${when(!isOneShot, () => html`
-      ${adwRow("Specific Parser", "Select a specific parser if auto-detect fails.", html`
+      ${lwRow("Specific Parser", "Select a specific parser if auto-detect fails.", html`
         <select
           class="border-none bg-transparent font-semibold text-right cursor-pointer"
           style="max-width: 200px;"
@@ -1860,7 +1860,7 @@ function renderResults(
   copyOptimized,
 ) {
   return html`
-    ${adwGroup("Results", html`
+    ${lwGroup("Results", html`
       <div class="flex gap-3 justify-end mb-6">
         <button
           @click="${copyOptimized}"
@@ -1966,7 +1966,7 @@ function renderExtractorsTab(
 
   return html`
     <div class="space-y-6">
-      ${adwGroup("Search & Actions", adwCard(html`
+      ${lwGroup("Search & Actions", lwCard(html`
         <div class="p-3 flex flex-wrap items-center gap-2">
           <input
             type="text"
@@ -2019,7 +2019,7 @@ function renderExtractorsTab(
         "auto",
       )}
 
-      ${adwGroup(`Custom Extractors (${filteredCustom.length})`, adwCard(
+      ${lwGroup(`Custom Extractors (${filteredCustom.length})`, lwCard(
         filteredCustom.length === 0
           ? html`
               <div class="p-6 text-center text-sm text-gray-500">
@@ -2048,7 +2048,7 @@ function renderExtractorsTab(
                       </div>
                       <div class="flex items-center gap-2">
                         ${when(documents.length > 0, () =>
-                          adwBadge(`${matchCount}/${documents.length}`)
+                          lwBadge(`${matchCount}/${documents.length}`)
                         )}
                         <button
                           class="btn btn-flat btn-sm text-red-600"
@@ -2087,7 +2087,7 @@ function renderExtractorsTab(
             `,
       ))}
 
-      ${adwGroup(`Built-in Extractors (${filteredBuiltIn.length})`, adwCard(
+      ${lwGroup(`Built-in Extractors (${filteredBuiltIn.length})`, lwCard(
         filteredBuiltIn.length === 0
           ? html`
               <div class="p-6 text-center text-sm text-gray-500">
@@ -2114,7 +2114,7 @@ function renderExtractorsTab(
                       </div>
                       <div class="flex items-center gap-2">
                         ${when(documents.length > 0, () =>
-                          adwBadge(`${matchCount}/${documents.length}`)
+                          lwBadge(`${matchCount}/${documents.length}`)
                         )}
                         <button
                           class="btn btn-secondary btn-sm"
@@ -2176,7 +2176,7 @@ function renderExtractedTextsTab(
   goToHome,
 ) {
   if (!documents || documents.length === 0) {
-    return adwGroup("Extracted Text Files", adwCard(html`
+    return lwGroup("Extracted Text Files", lwCard(html`
       <div class="p-8 text-center space-y-3">
         <p class="text-sm text-gray-500">
           No PDFs have been processed yet. Upload files on the Data &amp; Tables tab first.
@@ -2207,9 +2207,9 @@ function renderExtractedTextsTab(
 
   return html`
     <div class="space-y-4">
-      ${adwGroup("Filter Extracted Files", adwCard(html`
+      ${lwGroup("Filter Extracted Files", lwCard(html`
         <div class="p-3 flex flex-wrap items-center justify-between gap-3">
-          ${adwSegmentedControl([
+          ${lwSegmentedControl([
             {
               label: `All (${documents.length})`,
               active: textFilter === "all",
@@ -2242,7 +2242,7 @@ function renderExtractedTextsTab(
         </div>
       `))}
 
-      ${adwGroup(`Files (${filteredDocs.length})`, adwCard(
+      ${lwGroup(`Files (${filteredDocs.length})`, lwCard(
         filteredDocs.length === 0
           ? html`
               <div class="p-6 text-center text-sm text-gray-500">
@@ -2507,7 +2507,7 @@ function renderParserForm(
       <div class="mb-4 space-y-1">
         <div class="text-xs font-bold text-muted mb-2 uppercase tracking-wider">Active Custom Parsers</div>
         ${customParsers.map((p, i) =>
-          adwCard(html`
+          lwCard(html`
             <div class="adw-row">
               <div class="adw-row-content">
                 <div class="adw-row-title">${p.name}</div>
@@ -2565,7 +2565,7 @@ function renderParserForm(
     }
   };
 
-  return adwGroup("Custom Rules (JSON)", adwCard(html`
+  return lwGroup("Custom Rules (JSON)", lwCard(html`
     <div 
       class="adw-row cursor-pointer hover:bg-black/5 transition"
       @click="${() => dispatchParser({ type: "TOGGLE_FORM", payload: undefined })}"

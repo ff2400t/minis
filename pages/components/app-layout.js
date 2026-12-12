@@ -37,7 +37,7 @@ export class AppLayout extends HTMLElement {
     const title = this.getAttribute("title") || "Mini Tool";
     render(html`
       <style>
-        @import url("/unified-theme.css");
+        @import url("/libadwaita.css");
         
         :host {
           display: flex;

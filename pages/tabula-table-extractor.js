@@ -1,11 +1,11 @@
 import { html, render } from "/vendor/lit-html.js";
 import {
-  adwCard,
-  adwGroup,
-  adwRow,
-  adwSegmentedControl,
-  adwStatusPage,
-} from "/components/ui.js";
+  lwCard,
+  lwGroup,
+  lwRow,
+  lwSegmentedControl,
+  lwStatusPage,
+} from "/components/libadwaita-ui.js";
 import {
   extractFilledRectsFromOpList,
   detectRowBackgroundBands,
@@ -2766,7 +2766,7 @@ async function loadDemo(type = 'lattice') {
 // --- Libadwaita Lit-HTML Components ---
 
 const Toolbar = (state, dispatch) => html`
-  ${adwCard(html`
+  ${lwCard(html`
     <div class="tabula-toolbar">
       <div class="toolbar-left">
         <label class="btn btn-primary btn-sm cursor-pointer" title="Open one or multiple PDF/Image files, or drop files anywhere">
@@ -2788,7 +2788,7 @@ const Toolbar = (state, dispatch) => html`
 
         <div class="toolbar-divider"></div>
 
-        ${adwSegmentedControl([
+        ${lwSegmentedControl([
           {
             label: "Lattice (Grid)",
             active: state.mode === "lattice",
@@ -2807,7 +2807,7 @@ const Toolbar = (state, dispatch) => html`
           },
         ], "240px")}
 
-        ${adwSegmentedControl([
+        ${lwSegmentedControl([
           {
             label: "Current Page",
             active: state.scope === "page",
@@ -2862,11 +2862,11 @@ const Toolbar = (state, dispatch) => html`
 
 const UtilityPane = (state, dispatch) => html`
   <div class="space-y-4">
-    ${adwGroup("Extraction Mode", adwCard(html`
-      ${adwRow(
+    ${lwGroup("Extraction Mode", lwCard(html`
+      ${lwRow(
         "Algorithm",
         state.mode === "lattice" ? "Vector grid lines" : "Whitespace gutters",
-        adwSegmentedControl([
+        lwSegmentedControl([
           {
             label: "Lattice",
             active: state.mode === "lattice",
@@ -2885,10 +2885,10 @@ const UtilityPane = (state, dispatch) => html`
           },
         ], "140px")
       )}
-      ${adwRow(
+      ${lwRow(
         "Scope",
         state.scope === "page" ? `Page ${state.currentPage} only` : `All ${state.numPages} pages`,
-        adwSegmentedControl([
+        lwSegmentedControl([
           {
             label: "Page",
             active: state.scope === "page",
@@ -2907,7 +2907,7 @@ const UtilityPane = (state, dispatch) => html`
           },
         ], "120px")
       )}
-      ${adwRow(
+      ${lwRow(
         "Prune Empty Cols",
         "Remove blank columns",
         html`
@@ -2922,7 +2922,7 @@ const UtilityPane = (state, dispatch) => html`
           />
         `
       )}
-      ${adwRow(
+      ${lwRow(
         "Debug Bounds",
         "Show boxes & cut lines",
         html`
@@ -2937,7 +2937,7 @@ const UtilityPane = (state, dispatch) => html`
           />
         `
       )}
-      ${state.mode === "stream" ? adwRow(
+      ${state.mode === "stream" ? lwRow(
         "Alt Row Colors",
         "Group multi-line zebra rows",
         html`
@@ -2952,7 +2952,7 @@ const UtilityPane = (state, dispatch) => html`
           />
         `
       ) : ""}
-      ${state.mode === "stream" ? adwRow(
+      ${state.mode === "stream" ? lwRow(
         "Merge Wrapped Rows",
         "Join continuation lines into narration",
         html`
@@ -2967,7 +2967,7 @@ const UtilityPane = (state, dispatch) => html`
           />
         `
       ) : ""}
-      ${state.mode === "stream" ? adwRow(
+      ${state.mode === "stream" ? lwRow(
         "Y-Gap Tolerance",
         "Row clustering (pt)",
         html`
@@ -2986,8 +2986,8 @@ const UtilityPane = (state, dispatch) => html`
       ) : ""}
     `))}
 
-    ${adwGroup("Crop & Cut Templates (JSON)", adwCard(html`
-      ${adwRow(
+    ${lwGroup("Crop & Cut Templates (JSON)", lwCard(html`
+      ${lwRow(
         "Global Template",
         (globalCropArea || globalColumnDividers) ? "Active across pages & batch" : "Not applied globally yet",
         html`
@@ -2996,7 +2996,7 @@ const UtilityPane = (state, dispatch) => html`
           </button>
         `
       )}
-      ${adwRow(
+      ${lwRow(
         "Export Template",
         "Save crop box & column cuts as JSON",
         html`
@@ -3005,7 +3005,7 @@ const UtilityPane = (state, dispatch) => html`
           </button>
         `
       )}
-      ${adwRow(
+      ${lwRow(
         "Import Template",
         "Load saved JSON crop & cut config",
         html`
@@ -3026,8 +3026,8 @@ const UtilityPane = (state, dispatch) => html`
       )}
     `))}
 
-    ${adwGroup("Tuning & Samples", adwCard(html`
-      ${adwRow(
+    ${lwGroup("Tuning & Samples", lwCard(html`
+      ${lwRow(
         "Advanced Settings",
         "Lattice, Stream & OCR",
         html`
@@ -3039,7 +3039,7 @@ const UtilityPane = (state, dispatch) => html`
           </button>
         `
       )}
-      ${adwRow(
+      ${lwRow(
         "Manual ROI Bounds",
         `Page ${state.currentPage} coordinates`,
         html`
@@ -3051,7 +3051,7 @@ const UtilityPane = (state, dispatch) => html`
           </button>
         `
       )}
-      ${adwRow(
+      ${lwRow(
         "Sample Documents",
         "Test Lattice, Stream & OCR",
         html`
@@ -3063,7 +3063,7 @@ const UtilityPane = (state, dispatch) => html`
           </button>
         `
       )}
-      ${adwRow(
+      ${lwRow(
         "About Tabula",
         "Features & shortcuts",
         html`
@@ -3103,7 +3103,7 @@ const DocumentViewport = (state, dispatch) => {
   const isPageOverridden = !!pageOverrideFlags[state.currentPage];
   const hasGlobalTemplate = !!(globalColumnDividers || globalCropArea);
 
-  return adwCard(html`
+  return lwCard(html`
     <div class="panel-card">
       <div class="card-panel-header">
         <div class="panel-title">
@@ -3307,7 +3307,7 @@ const ExtractedTablePanel = (state, dispatch) => {
   const downloadNameXlsx = `${baseName}_${state.scope === "page" ? `page${state.currentPage}` : "full_document"}.xlsx`;
   const downloadNameCsv = `${baseName}_${state.scope === "page" ? `page${state.currentPage}` : "full_document"}.csv`;
 
-  return adwCard(html`
+  return lwCard(html`
     <div class="panel-card">
       <div class="card-panel-header">
         <div class="panel-title flex-wrap">
@@ -3317,7 +3317,7 @@ const ExtractedTablePanel = (state, dispatch) => {
               ${totalRows} Rows × ${numCols} Cols
             </span>
           ` : ""}
-          ${adwSegmentedControl([
+          ${lwSegmentedControl([
             {
               label: `Page ${state.currentPage}`,
               active: state.scope === "page",
@@ -3382,7 +3382,7 @@ const ExtractedTablePanel = (state, dispatch) => {
       </div>
 
       <div class="table-viewport">
-        ${!hasData ? adwStatusPage(
+        ${!hasData ? lwStatusPage(
           "📊",
           "No Table Extracted Yet",
           "Click Extract Table, drag a selection box on the PDF, or switch between Lattice & Stream modes.",
@@ -3449,13 +3449,13 @@ const InfoModal = (dispatch) => html`
           Client-side PDF table extraction engine for converting bordered, borderless, and scanned tables into Excel or CSV.
         </p>
 
-        ${adwGroup("Capabilities", adwCard(html`
-          ${adwRow("⚡ Lattice Extraction", "Detects physical vector lines and ruling borders inside the PDF to form an exact grid matrix.")}
-          ${adwRow("🌊 Stream Extraction", "Uses whitespace gutter detection to split multi-column text streams without ruling lines.")}
-          ${adwRow("📑 Multi-Page Recognition", "Extract tables across all pages with automatic column alignment and header deduplication.")}
-          ${adwRow("🔍 Built-in Tesseract OCR", "Extracts data from scanned or rasterized image PDFs with image preprocessing.")}
-          ${adwRow("✂️ Interactive ROI & Cuts", "Drag to select a region of interest. In Stream mode, use Cuts to add, move, or delete column dividers.")}
-          ${adwRow("💾 Direct Excel & CSV Export", "Export instantly to .xlsx via SheetJS, copy as JSON/TSV/CSV, or download raw files.")}
+        ${lwGroup("Capabilities", lwCard(html`
+          ${lwRow("⚡ Lattice Extraction", "Detects physical vector lines and ruling borders inside the PDF to form an exact grid matrix.")}
+          ${lwRow("🌊 Stream Extraction", "Uses whitespace gutter detection to split multi-column text streams without ruling lines.")}
+          ${lwRow("📑 Multi-Page Recognition", "Extract tables across all pages with automatic column alignment and header deduplication.")}
+          ${lwRow("🔍 Built-in Tesseract OCR", "Extracts data from scanned or rasterized image PDFs with image preprocessing.")}
+          ${lwRow("✂️ Interactive ROI & Cuts", "Drag to select a region of interest. In Stream mode, use Cuts to add, move, or delete column dividers.")}
+          ${lwRow("💾 Direct Excel & CSV Export", "Export instantly to .xlsx via SheetJS, copy as JSON/TSV/CSV, or download raw files.")}
         `))}
       </div>
       <div class="modal-footer">
@@ -3492,7 +3492,7 @@ const ManualBoundsModal = (state, dispatch) => {
           <p class="text-xs" style="color: var(--text-muted);">
             Set explicit PDF point coordinates (72 points per inch) for Page ${pageNum}.
           </p>
-          ${adwCard(html`
+          ${lwCard(html`
             <div class="p-4 grid grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">X1 (Left)</label>
@@ -3686,7 +3686,7 @@ const AdvancedSettingsModal = (state, dispatch) => {
           <button class="btn btn-flat btn-sm" @click=${() => dispatch({ type: "CLOSE_MODAL" })}>✕</button>
         </div>
         <div class="modal-body">
-          ${adwGroup("📐 Lattice Mode (Grid Lines)", adwCard(html`
+          ${lwGroup("📐 Lattice Mode (Grid Lines)", lwCard(html`
             <div class="p-4 grid grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Line Length (pt)</label>
@@ -3707,7 +3707,7 @@ const AdvancedSettingsModal = (state, dispatch) => {
             </div>
           `))}
 
-          ${adwGroup("🌊 Stream Mode (Whitespace)", adwCard(html`
+          ${lwGroup("🌊 Stream Mode (Whitespace)", lwCard(html`
             <div class="p-4 grid grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Y-Gap Tolerance (pt)</label>
@@ -3740,7 +3740,7 @@ const AdvancedSettingsModal = (state, dispatch) => {
             </div>
           `))}
 
-          ${adwGroup("🔍 OCR Engine & Preprocessing", adwCard(html`
+          ${lwGroup("🔍 OCR Engine & Preprocessing", lwCard(html`
             <div class="p-4 grid grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Image Preprocessing</label>
@@ -3798,22 +3798,22 @@ const AdvancedSettingsModal = (state, dispatch) => {
                 <input id="advOcrCustomWhitelist" type="text" .value=${adv.ocrCustomWhitelist || ""} placeholder="e.g. 0123456789.,$€-" class="w-full" />
               </div>
             </div>
-            ${adwRow("Show OCR Word Boxes", "Draw detected word boxes on canvas", html`
+            ${lwRow("Show OCR Word Boxes", "Draw detected word boxes on canvas", html`
               <input id="advOcrShowBoxes" type="checkbox" class="nd-switch" ?checked=${adv.ocrShowBoxes !== false} />
             `)}
-            ${adwRow("3x3 Median Denoise", "Reduce salt-and-pepper noise", html`
+            ${lwRow("3x3 Median Denoise", "Reduce salt-and-pepper noise", html`
               <input id="advOcrDenoise" type="checkbox" class="nd-switch" ?checked=${adv.ocrDenoise !== false} />
             `)}
-            ${adwRow("Invert Document Colors", "For white-on-dark scans", html`
+            ${lwRow("Invert Document Colors", "For white-on-dark scans", html`
               <input id="advOcrInvert" type="checkbox" class="nd-switch" ?checked=${adv.ocrInvert} />
             `)}
           `))}
 
-          ${adwGroup("🧹 Matrix Cleanup", adwCard(html`
-            ${adwRow("Prune Empty Columns", "Remove columns with only whitespace", html`
+          ${lwGroup("🧹 Matrix Cleanup", lwCard(html`
+            ${lwRow("Prune Empty Columns", "Remove columns with only whitespace", html`
               <input id="advPruneEmptyCols" type="checkbox" class="nd-switch" ?checked=${adv.pruneEmptyCols} />
             `)}
-            ${adwRow("Prune Empty Rows", "Remove rows with only whitespace", html`
+            ${lwRow("Prune Empty Rows", "Remove rows with only whitespace", html`
               <input id="advPruneEmptyRows" type="checkbox" class="nd-switch" ?checked=${adv.pruneEmptyRows} />
             `)}
           `))}
@@ -3835,7 +3835,7 @@ const BatchQueueBar = (state, dispatch) => {
   if (files.length <= 1) return "";
   const extractedCount = files.filter(f => f.status === "extracted" && f.rowCount > 0).length;
 
-  return adwCard(html`
+  return lwCard(html`
     <div class="batch-queue-bar">
       <div class="flex items-center justify-between flex-wrap gap-2">
         <div class="flex items-center gap-2 flex-wrap">
