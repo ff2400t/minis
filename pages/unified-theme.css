@@ -321,7 +321,6 @@ input:focus, textarea:focus, select:focus {
 .adw-menu-button-wrapper {
   display: inline-flex;
   flex-direction: column;
-  position: relative;
   z-index: 10;
 }
 

@@ -179,14 +179,14 @@ export const adwMenuSeparator = () => html`
  * @param {string} label
  * @param {import("lit-html").TemplateResult} items — menu item/separator HTML
  * @param {Object} [opts]
- * @param {string} [opts.placement="bottom-start"]
+ * @param {string} [opts.placement="bottom"]
  * @param {number} [opts.offsetDistance=4]
  * @param {string} [opts.buttonClass="btn btn-secondary"]
  */
 export const adwMenuButton = (
   label,
   items,
-  { placement = "bottom-start", offsetDistance = 4, buttonClass = "btn btn-secondary" } = {},
+  { placement = "bottom", offsetDistance = 4, buttonClass = "btn btn-secondary" } = {},
 ) => {
   const [isOpen, setIsOpen] = useState(false);
   const cleanupRef = useRef(null);
@@ -279,7 +279,7 @@ export const adwSplitButton = (
   primaryLabel,
   primaryAction,
   items,
-  { placement = "bottom-start", offsetDistance = 4 } = {},
+  { placement = "bottom-end", offsetDistance = 4 } = {},
 ) => {
   const [isOpen, setIsOpen] = useState(false);
   const cleanupRef = useRef(null);
