@@ -1,0 +1,542 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Libadwaita Component Showcase</title>
+  <link rel="stylesheet" href="/libadwaita.css">
+<link rel="stylesheet" href="/vendor/nd-switch.css">
+  <script type="module" src="/components/app-layout.js"></script>
+</head>
+<body>
+  <libadwaita-showcase></libadwaita-showcase>
+
+  <script type="module">
+    import { html, render, when, nothing, classMap } from "/vendor/lit-html.js";
+    import { component, useState } from "/vendor/haunted.js";
+    import "/components/app-layout.js";
+    import {
+      lwCard,
+      lwGroup,
+      lwRow,
+      lwExpanderRow,
+      lwEntryRow,
+      lwStatusPage,
+      lwBanner,
+      lwSegmentedControl,
+      lwBadge,
+      lwMenuButton,
+      lwSplitButton,
+      lwMenuItem,
+      lwMenuSeparator,
+      lwSwitchRow,
+      lwCheckboxRow,
+      lwRadioGroup,
+      lwSelectRow,
+      lwSliderRow,
+      lwSpinButtonRow,
+      lwProgressBar,
+      lwToast,
+      lwDialog,
+      lwTooltip,
+      lwTabs,
+      lwBoxedList,
+      lwViewSwitcher,
+      lwSpinner,
+      lwHeaderBar,
+      lwHeaderBarButton,
+      lwWrapBox,
+      lwWrapBoxItem,
+    } from "/components/libadwaita-ui.js";
+
+    function ShowcaseApp() {
+      const [isExpanderOpen, setIsExpanderOpen] = useState(false);
+      const [entryValue, setEntryValue] = useState("Default Value");
+      const [segmentedValue, setSegmentedValue] = useState("left");
+      const [showBanner, setShowBanner] = useState(false);
+      const [bannerType, setBannerType] = useState("info");
+      const [splitCount, setSplitCount] = useState(0);
+
+      /* Form control state */
+      const [switchChecked, setSwitchChecked] = useState(true);
+      const [checkboxChecked, setCheckboxChecked] = useState(false);
+      const [radioValue, setRadioValue] = useState("option-b");
+      const [selectValue, setSelectValue] = useState("two");
+      const [sliderValue, setSliderValue] = useState(50);
+      const [spinValue, setSpinValue] = useState(5);
+
+      /* Boxed List / View Switcher state */
+      const [boxedSelected, setBoxedSelected] = useState("Documents");
+      const [viewSwitcherValue, setViewSwitcherValue] = useState("List");
+
+
+
+      /* Toast / Dialog state */
+      const [toasts, setToasts] = useState([]);
+      const [dialogOpen, setDialogOpen] = useState(false);
+
+      const triggerBanner = (type) => {
+        setBannerType(type);
+        setShowBanner(true);
+        setTimeout(() => setShowBanner(false), 3000);
+      };
+
+      const showToast = (type) => {
+        const id = Date.now();
+        setToasts([...toasts, { id, type, message: `This is a ${type} toast!` }]);
+        setTimeout(() => {
+          setToasts(toasts.filter(t => t.id !== id));
+        }, 4000);
+      };
+
+      const openDialog = () => setDialogOpen(true);
+      const closeDialog = () => setDialogOpen(false);
+
+      return html`
+        <app-layout title="Libadwaita Showcase">
+          ${when(showBanner, () => lwBanner(`This is a ${bannerType} banner!`, bannerType, () => setShowBanner(false)))}
+
+          <div class="max-w-4xl mx-auto p-6 lg:p-12 space-y-12">
+
+            <section class="space-y-2">
+              <h2 class="text-3xl font-black text-slate-900 tracking-tight">Component Gallery</h2>
+              <p class="text-slate-500 font-medium">Libadwaita-inspired building blocks for the Pages project.</p>
+            </section>
+
+            <!-- Basic Groups & Rows -->
+            ${lwGroup("Basic Groups & Rows", lwCard(html`
+              ${lwRow("Standard Row", "This is a basic row with a title and subtitle.")}
+              ${lwRow("Action Row", "A row containing a primary action button.", html`
+                <button class="btn btn-primary btn-pill px-4" @click="${() => triggerBanner('success')}">Click Me</button>
+              `)}
+              ${lwRow("Status Badge Row", "Using the lwBadge component for indicators.", html`
+                <div class="flex gap-2">
+                  ${lwBadge("Active")}
+                  ${lwBadge(42)}
+                </div>
+              `)}
+              ${lwRow("Switch Row", "The standard nd-switch toggle.", html`
+                <input type="checkbox" class="nd-switch" checked>
+              `)}
+            `))}
+
+            <!-- Form Controls -->
+            ${lwGroup("Form Controls", lwCard(html`
+              <div class="space-y-4">
+                ${lwSwitchRow(
+                  "Enable Notifications",
+                  switchChecked,
+                  (e) => setSwitchChecked(e.target.checked),
+                  "Receive system notifications"
+                )}
+                ${lwCheckboxRow(
+                  "Agree to Terms",
+                  checkboxChecked,
+                  (e) => setCheckboxChecked(e.target.checked),
+                  "You must agree to continue"
+                )}
+                ${lwRadioGroup(
+                  "Alignment",
+                  [
+                    { label: "Left", value: "option-a" },
+                    { label: "Center", value: "option-b" },
+                    { label: "Right", value: "option-c" },
+                  ],
+                  radioValue,
+                  (e) => setRadioValue(e.target.value),
+                  "Choose text alignment"
+                )}
+                ${lwSelectRow(
+                  "Theme",
+                  [
+                    { label: "System", value: "one" },
+                    { label: "Light", value: "two" },
+                    { label: "Dark", value: "three" },
+                  ],
+                  selectValue,
+                  (e) => setSelectValue(e.target.value),
+                  "Select application theme"
+                )}
+                ${lwSliderRow(
+                  "Volume",
+                  sliderValue,
+                  0,
+                  100,
+                  (e) => setSliderValue(parseInt(e.target.value, 10)),
+                  "Adjust audio output volume"
+                )}
+                ${lwSpinButtonRow(
+                  "Copies",
+                  spinValue,
+                  1,
+                  99,
+                  (v) => setSpinValue(v),
+                  "Number of copies to print"
+                )}
+              </div>
+            `))}
+
+            <!-- Progress Bars -->
+            ${lwGroup("Progress Bars", lwCard(html`
+              <div class="space-y-4">
+                ${lwProgressBar("Download", 65, "Fetching resources from cache")}
+                ${lwProgressBar("Install", 100, "Completed successfully")}
+                ${lwProgressBar("Indexing", 30, "Scanning document library")}
+              </div>
+            `))}
+
+            <!-- Expander -->
+            ${lwGroup("Expander Row", lwCard(html`
+              ${lwExpanderRow(
+                "Expander Row",
+                "Click to reveal more options below.",
+                isExpanderOpen,
+                () => setIsExpanderOpen(!isExpanderOpen),
+                html`
+                  <div class="p-4 space-y-4">
+                    <p class="text-sm text-slate-600">This content is only visible when the row is expanded. You can nest other components here.</p>
+                    ${lwCard(html`
+                      <div class="p-3 text-xs font-mono bg-slate-50">Nested content inside the expander</div>
+                    `)}
+                  </div>
+                `
+              )}
+            `))}
+
+            <!-- Entry Row -->
+            ${lwGroup("Entry Row", lwCard(html`
+              ${lwEntryRow(
+                "Entry Row",
+                entryValue,
+                (e) => setEntryValue(e.target.value),
+                "Type something..."
+              )}
+            `))}
+
+            <!-- Segmented Control -->
+            ${lwGroup("Segmented Control", lwCard(html`
+              ${lwRow("Segmented Control", "Ideal for mode switching.", lwSegmentedControl([
+                { label: "Left", active: segmentedValue === "left", onClick: () => setSegmentedValue("left") },
+                { label: "Right", active: segmentedValue === "right", onClick: () => setSegmentedValue("right") }
+              ], "160px"))}
+            `))}
+
+            <!-- Status Page -->
+            ${lwGroup("Status Layouts", lwCard(html`
+              ${lwStatusPage(
+                "✨",
+                "Status Page Example",
+                "Use this for empty states, successful completions, or landing pages.",
+                html`<button class="btn btn-secondary px-8" @click="${() => triggerBanner('info')}">Refresh State</button>`
+              )}
+            `))}
+
+            <!-- Toasts / Notifications -->
+            ${lwGroup("Toasts & Notifications", lwCard(html`
+              <div class="p-4 space-y-4">
+                <p class="text-sm text-slate-600">Toasts appear in the top-right corner and auto-dismiss.</p>
+                <div class="flex flex-wrap gap-3">
+                  <button class="btn btn-secondary btn-pill px-4" @click="${() => showToast('info')}">Info Toast</button>
+                  <button class="btn btn-secondary btn-pill px-4" @click="${() => showToast('success')}">Success Toast</button>
+                  <button class="btn btn-secondary btn-pill px-4" @click="${() => showToast('warning')}">Warning Toast</button>
+                  <button class="btn btn-secondary btn-pill px-4" @click="${() => showToast('error')}">Error Toast</button>
+                </div>
+                <div class="lw-toast-container">
+                  ${toasts.map(t => lwToast(t.message, t.type, 4000, () => {
+                    setToasts(toasts.filter(x => x.id !== t.id));
+                  }))}
+                </div>
+              </div>
+            `))}
+
+            <!-- Dialogs -->
+            ${lwGroup("Dialogs", lwCard(html`
+              <div class="p-4 space-y-4">
+                <p class="text-sm text-slate-600">Modal dialogs with header, content, and action buttons.</p>
+                <div class="flex gap-3">
+                  <button class="btn btn-secondary" @click="${openDialog}">Open Confirm Dialog</button>
+                </div>
+                ${lwDialog(
+                  dialogOpen,
+                  "Confirm Action",
+                  html`
+                    <p>Are you sure you want to proceed? This cannot be undone.</p>
+                  `,
+                  [
+                    { label: "Cancel", onClick: closeDialog, variant: "secondary" },
+                    { label: "Delete", onClick: () => { closeDialog(); triggerBanner("error"); }, variant: "destructive" },
+                  ],
+                  closeDialog
+                )}
+              </div>
+            `))}
+
+            <!-- Tooltips -->
+            ${lwGroup("Tooltips", lwCard(html`
+              <div class="p-4 space-y-4">
+                <p class="text-sm text-slate-600">Hover over the buttons to see tooltips.</p>
+                <div class="flex gap-3 items-center">
+                  ${lwTooltip("Save changes", "top", html`
+                    <button class="btn btn-secondary btn-pill px-4" title="Save changes">Save</button>
+                  `)}
+                  ${lwTooltip("Delete item", "bottom", html`
+                    <button class="btn btn-destructive btn-pill px-4" title="Delete item">Delete</button>
+                  `)}
+                </div>
+              </div>
+            `))}
+
+            <!-- Tabs -->
+            ${lwGroup("Tabs", lwCard(html`
+              ${lwTabs([
+                {
+                  label: "Overview",
+                  panel: html`
+                    <p class="text-sm text-slate-600">Overview tab content. General information about the current item.</p>
+                  `,
+                },
+                {
+                  label: "Details",
+                  panel: html`
+                    <p class="text-sm text-slate-600">Details tab content. Specific properties and metadata.</p>
+                  `,
+                },
+                {
+                  label: "Activity",
+                  panel: html`
+                    <p class="text-sm text-slate-600">Activity tab content. Recent changes and history.</p>
+                  `,
+                },
+              ], "Overview")}
+            `))}
+
+            <!-- Boxed List -->
+            ${lwGroup("Boxed List", lwCard(html`
+              <div class="p-4 space-y-4">
+                <p class="text-sm text-slate-600">Selection list with bordered container and hover states.</p>
+                ${lwBoxedList([
+                  {
+                    title: "Documents",
+                    subtitle: "My personal documents",
+                    icon: "📄",
+                    selected: boxedSelected === "Documents",
+                    onClick: () => setBoxedSelected("Documents"),
+                  },
+                  {
+                    title: "Images",
+                    subtitle: "Photos and screenshots",
+                    icon: "🖼️",
+                    selected: boxedSelected === "Images",
+                    onClick: () => setBoxedSelected("Images"),
+                  },
+                  {
+                    title: "Music",
+                    subtitle: "Audio files and playlists",
+                    icon: "🎵",
+                    selected: boxedSelected === "Music",
+                    onClick: () => setBoxedSelected("Music"),
+                  },
+                  {
+                    title: "Videos",
+                    subtitle: "Movie clips and recordings",
+                    icon: "🎬",
+                    selected: boxedSelected === "Videos",
+                    onClick: () => setBoxedSelected("Videos"),
+                  },
+                ])}
+              </div>
+            `))}
+
+            <!-- View Switcher -->
+            ${lwGroup("View Switcher", lwCard(html`
+              <div class="p-4 space-y-4">
+                <p class="text-sm text-slate-600">Pill-shaped toggle for switching between two views.</p>
+                <div class="flex items-center gap-4">
+                  ${lwViewSwitcher([
+                    { label: "Page 1", icon: "📄", onClick: () => setViewSwitcherValue("Page 1") },
+                    { label: "Page 2", icon: "📄", onClick: () => setViewSwitcherValue("Page 2") },
+                    { label: "Page 3", icon: "📄", badge: 3, onClick: () => setViewSwitcherValue("Page 3") },
+                  ], viewSwitcherValue)}
+                  <span class="text-sm text-slate-500">Current view: <strong>${viewSwitcherValue}</strong></span>
+                </div>
+              </div>
+            `))}
+
+            <!-- Spinner -->
+            ${lwGroup("Spinner", lwCard(html`
+              <div class="p-4 space-y-4">
+                <p class="text-sm text-slate-600">Loading indicator in three sizes.</p>
+                <div class="flex items-center gap-6">
+                  <div class="flex flex-col items-center gap-2">
+                    ${lwSpinner("small")}
+                    <span class="text-xs text-slate-500">Small</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-2">
+                    ${lwSpinner("medium")}
+                    <span class="text-xs text-slate-500">Medium</span>
+                  </div>
+                  <div class="flex flex-col items-center gap-2">
+                    ${lwSpinner("large")}
+                    <span class="text-xs text-slate-500">Large</span>
+                  </div>
+                </div>
+              </div>
+            `))}
+
+            <!-- Header Bar -->
+            ${lwGroup("Header Bar", lwCard(html`
+              <div class="p-6 space-y-4">
+                <p class="text-sm text-slate-500">Top bar with back button, centered title, and action buttons.</p>
+                ${lwHeaderBar(
+                  html`
+                    ${lwHeaderBarButton(
+                      html`<span>←</span>`,
+                      () => triggerBanner("info"),
+                      "Back"
+                    )}
+                  `,
+                  "Files",
+                  html`
+                    ${lwHeaderBarButton(
+                      html`<svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 14a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h1.59A1.65 1.65 0 0 0 4.63 9a1.65 1.65 0 0 0-1.82-.33l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82-.33h1.09A1.65 1.65 0 0 0 9 7h1a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09A1.65 1.65 0 0 0 13 7a1.65 1.65 0 0 0 1-1.51 1.65 1.65 0 0 0-1.82-.33l-.06-.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0 2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09A1.65 1.65 0 0 0 15 8a1.65 1.65 0 0 0 1 1.51v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1h.09a1.65 1.65 0 0 0 1-1.51V7a1.65 1.65 0 0 0-1.51-1H21a2 2 0 0 1-2 2 2 2 0 0 1-2 2v.09A1.65 1.65 0 0 0 18 14a1.65 1.65 0 0 0-1 1.51z"></path></svg>`,
+                      () => triggerBanner("success"),
+                      "More"
+                    )}
+                  `
+                )}
+              </div>
+            `))}
+
+            <!-- Wrap Box -->
+            ${lwGroup("Wrap Box", lwCard(html`
+              <div class="p-6 space-y-4">
+                <p class="text-sm text-slate-500">Flow layout container that wraps chip-like items.</p>
+                ${lwWrapBox(html`
+                  ${lwWrapBoxItem(html`<span class="lw-wrap-box-item-icon">📄</span>`, "Documents")}
+                  ${lwWrapBoxItem(html`<span class="lw-wrap-box-item-icon">🖼️</span>`, "Images")}
+                  ${lwWrapBoxItem(html`<span class="lw-wrap-box-item-icon">🎵</span>`, "Music")}
+                  ${lwWrapBoxItem(html`<span class="lw-wrap-box-item-icon">🎬</span>`, "Videos")}
+                  ${lwWrapBoxItem(html`<span class="lw-wrap-box-item-icon">📁</span>`, "Downloads")}
+                  ${lwWrapBoxItem(html`<span class="lw-wrap-box-item-icon">☁️</span>`, "Cloud")}
+                `)}
+              </div>
+            `))}
+
+            <!-- Menus & Split Buttons -->
+            ${lwGroup("Menus & Split Buttons", lwCard(html`
+              <div class="p-6 space-y-6">
+                <p class="text-sm text-slate-500">
+                  Dropdown menus positioned with <code>floating-ui</code>
+                  (<code>computePosition</code> + <code>autoUpdate</code> +
+                  <code>flip</code> + <code>shift</code> + <code>offset</code>).
+                  Click outside any open menu to close it.
+                </p>
+
+                <!-- Menu Button Examples -->
+                <div class="space-y-4">
+                  <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest px-2">Menu Button</h4>
+                  <div class="flex flex-wrap gap-4 items-start">
+                    <div class="flex items-center gap-4">
+                      ${lwMenuButton(
+                        "Actions",
+                        html`
+                          ${lwMenuItem("Download", () => triggerBanner("success"))}
+                          ${lwMenuItem("Duplicate", () => triggerBanner("info"))}
+                          ${lwMenuSeparator()}
+                          ${lwMenuItem("Delete", () => triggerBanner("error"), false, html`
+                            <svg class="text-red-500 h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
+                              <path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" />
+                            </svg>
+                          `)}
+                          ${lwMenuItem("Disabled", () => {}, true)}
+                        `
+                      )}
+                    </div>
+
+                    <div class="flex items-center gap-4">
+                      ${lwMenuButton(
+                        "More ▸",
+                        html`
+                          ${lwMenuItem("Export PDF", () => triggerBanner("success"))}
+                          ${lwMenuItem("Export CSV", () => triggerBanner("info"))}
+                          ${lwMenuSeparator()}
+                          ${lwMenuItem("Print…", () => triggerBanner("info"))}
+                        `
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Split Button Examples -->
+                <div class="space-y-4">
+                  <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest px-2">Split Button</h4>
+                  <div class="flex flex-wrap gap-4 items-start">
+                    ${lwSplitButton(
+                      "Save",
+                      () => setSplitCount((c) => c + 1),
+                      html`
+                        ${lwMenuItem("Save As…", () => triggerBanner("info"))}
+                        ${lwMenuItem("Save All", () => triggerBanner("success"))}
+                        ${lwMenuSeparator()}
+                        ${lwMenuItem("Save a Copy…", () => triggerBanner("info"))}
+                      `
+                    )}
+                    <span class="text-sm text-slate-500 self-start">Saved ${splitCount} time(s)</span>
+                  </div>
+                </div>
+              </div>
+            `))}
+
+            <!-- Standard Elements -->
+            <section class="space-y-6 pt-6 border-t border-slate-100">
+              <h3 class="text-xs font-bold text-slate-400 uppercase tracking-widest px-2">Native Element Styling</h3>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+                <div class="space-y-4">
+                  <h4 class="text-sm font-bold text-slate-700">Buttons</h4>
+                  <div class="flex flex-wrap gap-3">
+                    <button class="btn btn-primary">Primary</button>
+                    <button class="btn btn-secondary">Secondary</button>
+                    <button class="btn btn-destructive">Destructive</button>
+                    <button class="btn btn-flat">Flat</button>
+                  </div>
+                  <div class="flex flex-wrap gap-3">
+                    <button class="btn btn-primary btn-pill px-6">Pill Primary</button>
+                    <button class="btn btn-secondary btn-pill px-6">Pill Secondary</button>
+                  </div>
+                </div>
+                <div class="space-y-4">
+                  <h4 class="text-sm font-bold text-slate-700">Inputs</h4>
+                  <div class="space-y-3">
+                    <input type="text" class="w-full" placeholder="Standard Text Input">
+                    <select class="w-full">
+                      <option>Option One</option>
+                      <option>Option Two</option>
+                    </select>
+                    <textarea class="w-full h-24" placeholder="Standard Textarea"></textarea>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+          </div>
+
+          <!-- Sidebar Example -->
+          <div slot="utility">
+            ${lwGroup("Quick Actions", lwCard(html`
+              ${lwRow("Success", null, html`<button class="btn btn-flat" @click="${() => triggerBanner('success')}">Show</button>`)}
+              ${lwRow("Warning", null, html`<button class="btn btn-flat text-orange-600" @click="${() => triggerBanner('error')}">Show</button>`)}
+            `))}
+            <div class="p-4 bg-slate-50 rounded-2xl border border-slate-200 mt-6">
+              <p class="text-[11px] text-slate-500 font-medium leading-relaxed">
+                This sidebar demonstrates how the <code class="bg-white/80 px-1 rounded">utility</code> slot in <code class="bg-white/80 px-1 rounded">app-layout</code> can be used for secondary controls.
+              </p>
+            </div>
+          </div>
+        </app-layout>
+      `;
+    }
+
+    customElements.define("libadwaita-showcase", component(ShowcaseApp, { useShadowDOM: false }));
+  </script>
+</body>
+</html>
