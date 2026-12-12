@@ -70,13 +70,6 @@ body {
   font-family: Inter, system-ui, -apple-system, sans-serif;
 }
 
-/* Typography */
-.font-mono {
-  font-family:
-    "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
-    "Courier New", monospace;
-}
-
 /* Libadwaita Header Bar Style */
 .header-bar {
   background-color: var(--adw-header-bg);
