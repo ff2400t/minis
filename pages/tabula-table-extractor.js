@@ -72,7 +72,7 @@ const initialAdvanced = savedAdvanced ? { ...DEFAULT_ADVANCED, ...savedAdvanced 
 const initialState = {
   // Document
   pdfLoaded: false,
-  fileName: 'Demo_Godown_Summary.pdf',
+  fileName: 'Demo_Warehouse_Summary.pdf',
   numPages: 1,
   currentPage: 1,
   scale: 1.15,
@@ -2207,14 +2207,14 @@ function setupGlobalDropListeners() {
 
 // --- Demo Documents Suite (Actually Useful Business Scenarios!) ---
 
-// Demo 1: 📊 Lattice Mode - Vadodara Godown Inventory Summary with full grid borders
+// Demo 1: 📊 Lattice Mode - Generic Warehouse Inventory Summary with full grid borders
 function createLatticeDemoPdf() {
   const stream = `
     BT
     /F1 12 Tf
-    1 0 0 1 40 750 Tm (AAACORP EXIM INDIA PVT. LTD.) Tj
+    1 0 0 1 40 750 Tm (SAMPLE TRADING COMPANY) Tj
     /F1 9 Tf
-    1 0 0 1 40 735 Tm (FY 2025-26 - Vadodara Godown Inventory & Valuation Summary) Tj
+    1 0 0 1 40 735 Tm (FY 2025-26 - Warehouse Inventory & Valuation Summary) Tj
     ET
     q
     0.92 0.94 0.97 rg
@@ -2244,35 +2244,35 @@ function createLatticeDemoPdf() {
     1 0 0 1 358 703 Tm (Rate USD) Tj
     1 0 0 1 448 703 Tm (Total Value USD) Tj
     /F1 9 Tf
-    1 0 0 1 48 678 Tm (HDPE Polymer Granules Grade A) Tj
+    1 0 0 1 48 678 Tm (Premium Basmati Rice) Tj
     1 0 0 1 248 678 Tm (33,650.00 KGS) Tj
     1 0 0 1 358 678 Tm (39.37) Tj
     1 0 0 1 448 678 Tm (1,324,853.08) Tj
-    1 0 0 1 48 653 Tm (LDPE Film Extrusion Compound) Tj
+    1 0 0 1 48 653 Tm (Whole Wheat Flour) Tj
     1 0 0 1 248 653 Tm (230,640.00 KGS) Tj
     1 0 0 1 358 653 Tm (42.41) Tj
     1 0 0 1 448 653 Tm (9,780,783.58) Tj
-    1 0 0 1 48 628 Tm (LLDPE Rotomoulding Resins) Tj
+    1 0 0 1 48 628 Tm (Granulated Sugar) Tj
     1 0 0 1 248 628 Tm (22,094.00 KGS) Tj
     1 0 0 1 358 628 Tm (70.74) Tj
     1 0 0 1 448 628 Tm (1,562,913.00) Tj
-    1 0 0 1 48 603 Tm (PP Homopolymer Injection Grade) Tj
+    1 0 0 1 48 603 Tm (Refined Sunflower Oil) Tj
     1 0 0 1 248 603 Tm (116,650.00 KGS) Tj
     1 0 0 1 358 603 Tm (46.20) Tj
     1 0 0 1 448 603 Tm (5,389,230.00) Tj
-    1 0 0 1 48 578 Tm (Virgin PET Resin Chips) Tj
+    1 0 0 1 48 578 Tm (Black Tea Leaves) Tj
     1 0 0 1 248 578 Tm (58,400.00 KGS) Tj
     1 0 0 1 358 578 Tm (35.50) Tj
     1 0 0 1 448 578 Tm (2,073,200.00) Tj
-    1 0 0 1 48 553 Tm (Color Master Batch Additive) Tj
+    1 0 0 1 48 553 Tm (Yellow Lentils) Tj
     1 0 0 1 248 553 Tm (1,250.00 KGS) Tj
     1 0 0 1 358 553 Tm (85.00) Tj
     1 0 0 1 448 553 Tm (106,250.00) Tj
-    1 0 0 1 48 528 Tm (Recycled Industrial Scrap Flakes) Tj
+    1 0 0 1 48 528 Tm (Red Chilli Powder) Tj
     1 0 0 1 248 528 Tm (511,652.00 KGS) Tj
     1 0 0 1 358 528 Tm (38.92) Tj
     1 0 0 1 448 528 Tm (19,913,101.60) Tj
-    1 0 0 1 48 503 Tm (Engineering Polycarbonate PC-110) Tj
+    1 0 0 1 48 503 Tm (Rock Salt) Tj
     1 0 0 1 248 503 Tm (14,506.00 KGS) Tj
     1 0 0 1 358 503 Tm (47.38) Tj
     1 0 0 1 448 503 Tm (687,358.13) Tj
@@ -2734,7 +2734,7 @@ startxref
 async function loadDemo(type = 'lattice') {
   try {
     if (type === 'lattice') {
-      await loadPDF(createLatticeDemoPdf(), 'Demo_Godown_Lattice.pdf');
+      await loadPDF(createLatticeDemoPdf(), 'Demo_Warehouse_Lattice.pdf');
       store.dispatch({ type: 'SET_MODE', payload: 'lattice' });
       showToast('Loaded Sample 1: Bordered Grid Table (Lattice Mode)');
     } else if (type === 'stream') {
@@ -3547,7 +3547,7 @@ const DemoSelectorModal = (state, dispatch) => {
                 <span class="value-badge">Lattice</span>
               </div>
               <p class="text-xs leading-relaxed" style="color: var(--text-muted);">
-                Vadodara Godown Inventory Summary with full grid borders, 4 columns, rates, quantities, and totals.
+                Generic Warehouse Inventory Summary with full grid borders, 4 columns, rates, quantities, and totals.
               </p>
               <button class="btn btn-primary btn-sm mt-auto">Load Lattice Demo</button>
             </div>
