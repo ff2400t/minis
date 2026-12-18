@@ -28,6 +28,9 @@
       lwMenuButton,
       lwSplitButton,
       lwMenuItem,
+      lwMenuSection,
+      lwMenuCheckItem,
+      lwMenuRadioItem,
       lwMenuSeparator,
       lwSwitchRow,
       lwCheckboxRow,
@@ -42,6 +45,13 @@
       lwTabs,
       lwBoxedList,
       lwViewSwitcher,
+      lwViewSwitcherBar,
+      lwSidebar,
+      lwNavigationSplitView,
+      lwNavigationView,
+      lwNavigationRow,
+      lwPathBar,
+      lwCarousel,
       lwSpinner,
       lwHeaderBar,
       lwHeaderBarButton,
@@ -67,7 +77,36 @@
 
       /* Boxed List / View Switcher state */
       const [boxedSelected, setBoxedSelected] = useState("Documents");
-      const [viewSwitcherValue, setViewSwitcherValue] = useState("List");
+      const [viewSwitcherValue, setViewSwitcherValue] = useState("Browse");
+
+      /* Showcase Category Filter */
+      const [activeCategory, setActiveCategory] = useState("All");
+
+      /* Menu Check & Radio state */
+      const [menuChecks, setMenuChecks] = useState({
+        autoSave: true,
+        showGrid: false,
+        compact: false,
+      });
+      const [menuSort, setMenuSort] = useState("name");
+
+      /* Navigation Split View state */
+      const [splitNavId, setSplitNavId] = useState("inbox");
+
+      /* Navigation View stack state */
+      const [navStack, setNavStack] = useState(["root"]);
+
+      /* Sidebar standalone state */
+      const [sidebarId, setSidebarId] = useState("dashboard");
+
+      /* Path bar state */
+      const allPathSegments = [
+        { label: "Home", icon: "🏠" },
+        { label: "Audits", icon: "📁" },
+        { label: "FY 2025-26", icon: "📅" },
+        { label: "Stock Reports", icon: "📊" },
+      ];
+      const [pathDepth, setPathDepth] = useState(4);
 
 
 
@@ -92,17 +131,134 @@
       const openDialog = () => setDialogOpen(true);
       const closeDialog = () => setDialogOpen(false);
 
+      const showSection = (category) =>
+        activeCategory === "All" || activeCategory === category;
+
+      const jumpToSection = (sectionId, category = "All") => {
+        if (activeCategory !== "All" && activeCategory !== category) {
+          setActiveCategory("All");
+        }
+        requestAnimationFrame(() => {
+          document.getElementById(sectionId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      };
+
+      const splitViewItems = [
+        { id: "inbox", label: "Inbox", icon: "📥", badge: 4 },
+        { id: "starred", label: "Starred", icon: "⭐" },
+        { id: "drafts", label: "Drafts", icon: "📝", badge: 2 },
+        { id: "archive", label: "Archive", icon: "🗄️" },
+      ];
+
+      const splitViewDetails = {
+        inbox: {
+          title: "Inbox — 4 Unread",
+          body: "Review incoming client stock statements and bank reconciliation attachments.",
+        },
+        starred: {
+          title: "Starred Items",
+          body: "Pinned working papers and high-priority ASM observations.",
+        },
+        drafts: {
+          title: "Draft Reports",
+          body: "Unsent audit summaries waiting for partner sign-off.",
+        },
+        archive: {
+          title: "Archived FY 2024-25",
+          body: "Completed engagements stored for statutory retention.",
+        },
+      };
+
+      const currentSplitDetail = splitViewDetails[splitNavId] || splitViewDetails.inbox;
+
+      const buildNavViewStack = () => {
+        const pushPage = (id) => setNavStack([...navStack, id]);
+        const pages = {
+          root: {
+            title: "Preferences",
+            content: html`
+              <div class="adw-card">
+                ${lwNavigationRow("Account", "Profile, workspace & sync", () => pushPage("account"), "👤", "Verified")}
+                ${lwNavigationRow("Privacy & Security", "Local-only processing & keys", () => pushPage("privacy"), "🔒")}
+                ${lwNavigationRow("Keyboard Shortcuts", "Navigation & action bindings", () => pushPage("shortcuts"), "⌨️", 12)}
+              </div>
+            `,
+          },
+          account: {
+            title: "Account",
+            content: html`
+              <div class="space-y-4">
+                <p class="text-sm text-slate-500">Signed in locally. All documents stay in your browser.</p>
+                <div class="adw-card">
+                  ${lwNavigationRow("Sync Preferences", "Configure local storage retention", () => pushPage("sync"), "🔄")}
+                </div>
+              </div>
+            `,
+          },
+          sync: {
+            title: "Sync Preferences",
+            content: html`
+              <div class="space-y-3">
+                <p class="text-sm text-slate-500">Deepest level (depth 3). Use the Back button in the header bar to pop.</p>
+                ${lwBadge("Level 3")}
+              </div>
+            `,
+          },
+          privacy: {
+            title: "Privacy & Security",
+            content: html`
+              <div class="space-y-3">
+                <p class="text-sm text-slate-500">Zero external uploads. Everything runs client-side via native ES modules.</p>
+                <button class="btn btn-secondary btn-pill px-4" @click="${() => triggerBanner('success')}">Run Privacy Check</button>
+              </div>
+            `,
+          },
+          shortcuts: {
+            title: "Keyboard Shortcuts",
+            content: html`
+              <div class="adw-card">
+                ${lwRow("Close Popover / Dialog", "Press Escape", lwBadge("Esc"))}
+                ${lwRow("Toggle Sidebar", "Open or close utility drawer", lwBadge("Header"))}
+              </div>
+            `,
+          },
+        };
+        return navStack.map((id) => pages[id] || pages.root);
+      };
+
+      const viewSwitcherOptions = [
+        { label: "Browse", icon: "🧭", onClick: () => setViewSwitcherValue("Browse") },
+        { label: "Recent", icon: "🕒", onClick: () => setViewSwitcherValue("Recent") },
+        { label: "Alerts", icon: "🔔", badge: 3, onClick: () => setViewSwitcherValue("Alerts") },
+      ];
+
       return html`
-        <app-layout title="Libadwaita Showcase">
+        <app-layout title="Libadwaita Showcase" utility-open>
           ${when(showBanner, () => lwBanner(`This is a ${bannerType} banner!`, bannerType, () => setShowBanner(false)))}
 
           <div class="max-w-4xl mx-auto p-6 lg:p-12 space-y-12">
 
-            <section class="space-y-2">
-              <h2 class="text-3xl font-black text-slate-900 tracking-tight">Component Gallery</h2>
-              <p class="text-slate-500 font-medium">Libadwaita-inspired building blocks for the Pages project.</p>
+            <section class="space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 class="text-3xl font-black text-slate-900 tracking-tight">Component Gallery</h2>
+                  <p class="text-slate-500 font-medium">Libadwaita-inspired building blocks &amp; GNOME navigation patterns.</p>
+                </div>
+                ${lwBadge("Light + Dark")}
+              </div>
+              <div class="flex flex-wrap gap-2">
+                ${["All", "Navigation", "Menus & Actions", "Rows & Forms", "Feedback & Layout"].map(cat => html`
+                  <button
+                    type="button"
+                    class="btn btn-pill px-4 py-1 text-xs ${activeCategory === cat ? "btn-primary" : "btn-secondary"}"
+                    @click="${() => setActiveCategory(cat)}"
+                  >${cat}</button>
+                `)}
+              </div>
             </section>
 
+            ${when(showSection("Rows & Forms"), () => html`
+            <div id="sec-rows" class="space-y-12">
             <!-- Basic Groups & Rows -->
             ${lwGroup("Basic Groups & Rows", lwCard(html`
               ${lwRow("Standard Row", "This is a basic row with a title and subtitle.")}
@@ -212,7 +368,216 @@
                 "Type something..."
               )}
             `))}
+            </div>
+            `)}
 
+            ${when(showSection("Navigation"), () => html`
+            <div id="sec-navigation" class="space-y-12">
+            <!-- Navigation Split View -->
+            ${lwGroup("Navigation Split View (AdwNavigationSplitView)", lwNavigationSplitView(
+              "Workspace",
+              splitViewItems,
+              splitNavId,
+              (id) => setSplitNavId(id),
+              html`
+                <div class="space-y-4">
+                  <h3 class="text-lg font-bold">${currentSplitDetail.title}</h3>
+                  <p class="text-sm text-slate-500">${currentSplitDetail.body}</p>
+                  ${lwCard(html`
+                    ${lwRow("Selected Pane", splitNavId, lwBadge("Active"))}
+                    ${lwRow("Responsive Behavior", "Collapses into a toggleable drawer on narrow screens (<640px).")}
+                  `)}
+                </div>
+              `,
+              {
+                detailTitle: currentSplitDetail.title,
+                detailHeaderEnd: html`<button class="btn btn-secondary btn-pill px-3 py-1 text-xs" @click="${() => triggerBanner('info')}">Sync</button>`,
+                sidebarFooter: html`<span>4 folders • Local</span>`,
+              }
+            ))}
+
+            <!-- Navigation View (Stack) -->
+            ${lwGroup("Navigation View & Action Rows (AdwNavigationView)", lwNavigationView(
+              buildNavViewStack(),
+              () => setNavStack(navStack.slice(0, -1)),
+              lwBadge(`Depth ${navStack.length}`)
+            ))}
+
+            <!-- Standalone Sidebar -->
+            ${lwGroup("Sidebar Rail (lwSidebar)", lwCard(html`
+              <div class="p-4 flex flex-col md:flex-row gap-6 items-start">
+                ${lwSidebar(
+                  [
+                    { id: "dashboard", label: "Dashboard", icon: "📊", selected: sidebarId === "dashboard", onClick: () => setSidebarId("dashboard") },
+                    { id: "files", label: "Documents", icon: "📄", badge: 12, selected: sidebarId === "files", onClick: () => setSidebarId("files") },
+                    { id: "checks", label: "Audit Checks", icon: "✅", badge: 3, selected: sidebarId === "checks", onClick: () => setSidebarId("checks") },
+                    { id: "settings", label: "Settings", icon: "⚙️", selected: sidebarId === "settings", onClick: () => setSidebarId("settings") },
+                  ],
+                  "Navigation",
+                  html`<span>Active: <strong>${sidebarId}</strong></span>`
+                )}
+                <div class="flex-1 space-y-2 p-2">
+                  <h4 class="text-base font-bold">Standalone Sidebar Component</h4>
+                  <p class="text-sm text-slate-500">
+                    Use <code>lwSidebar(items, headerTitle, footer)</code> when you want a compact navigation rail inside a card or custom layout.
+                  </p>
+                  <p class="text-xs text-slate-500">Currently selected: <strong>${sidebarId}</strong></p>
+                </div>
+              </div>
+            `))}
+
+            <!-- Path Bar / Breadcrumbs -->
+            ${lwGroup("Path Bar / Breadcrumbs", lwCard(html`
+              <div class="p-4 space-y-4">
+                <p class="text-sm text-slate-500">Click any segment to navigate up, or reset to the full path.</p>
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  ${lwPathBar(
+                    allPathSegments.slice(0, pathDepth).map((seg, idx) => ({
+                      ...seg,
+                      active: idx === pathDepth - 1,
+                      onClick: () => setPathDepth(idx + 1),
+                    }))
+                  )}
+                  <button class="btn btn-flat text-xs" @click="${() => setPathDepth(4)}">Reset Path</button>
+                </div>
+              </div>
+            `))}
+
+            <!-- Carousel -->
+            ${lwGroup("Carousel (AdwCarousel)", lwCard(html`
+              <div class="p-4 space-y-4">
+                <p class="text-sm text-slate-500">Paginated content switcher with indicator dots and prev/next controls.</p>
+                ${lwCarousel([
+                  html`
+                    <div class="space-y-2 text-center">
+                      <div class="text-3xl">🧭</div>
+                      <h4 class="text-lg font-bold">Adaptive Navigation</h4>
+                      <p class="text-sm text-slate-500">Use Split View, Navigation View, and View Switchers together.</p>
+                    </div>
+                  `,
+                  html`
+                    <div class="space-y-2 text-center">
+                      <div class="text-3xl">🔒</div>
+                      <h4 class="text-lg font-bold">100% Client-Side</h4>
+                      <p class="text-sm text-slate-500">Zero build steps, pure ES modules, and complete data privacy.</p>
+                    </div>
+                  `,
+                  html`
+                    <div class="space-y-2 text-center">
+                      <div class="text-3xl">🎨</div>
+                      <h4 class="text-lg font-bold">GNOME HIG Tokens</h4>
+                      <p class="text-sm text-slate-500">Automatic light and dark themes powered by Libadwaita CSS variables.</p>
+                    </div>
+                  `,
+                ])}
+              </div>
+            `))}
+
+            <!-- View Switcher + View Switcher Bar -->
+            ${lwGroup("View Switcher & Bottom Bar (AdwViewSwitcher / AdwViewSwitcherBar)", lwCard(html`
+              <div class="overflow-hidden">
+                <div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+                  ${lwViewSwitcher(viewSwitcherOptions, viewSwitcherValue)}
+                  <span class="text-sm text-slate-500">Active view: <strong>${viewSwitcherValue}</strong></span>
+                </div>
+                <div class="p-6 text-center space-y-2">
+                  <p class="text-sm text-slate-500">
+                    The header <code>lwViewSwitcher</code> and bottom <code>lwViewSwitcherBar</code> stay synchronized on the same state.
+                  </p>
+                </div>
+                ${lwViewSwitcherBar(viewSwitcherOptions, viewSwitcherValue)}
+              </div>
+            `))}
+
+            <!-- Tabs -->
+            ${lwGroup("Tabs", lwCard(html`
+              ${lwTabs([
+                {
+                  label: "Overview",
+                  panel: html`
+                    <p class="text-sm text-slate-600">Overview tab content. General information about the current item.</p>
+                  `,
+                },
+                {
+                  label: "Details",
+                  panel: html`
+                    <p class="text-sm text-slate-600">Details tab content. Specific properties and metadata.</p>
+                  `,
+                },
+                {
+                  label: "Activity",
+                  panel: html`
+                    <p class="text-sm text-slate-600">Activity tab content. Recent changes and history.</p>
+                  `,
+                },
+              ], "Overview")}
+            `))}
+
+            <!-- Boxed List -->
+            ${lwGroup("Boxed List", lwCard(html`
+              <div class="p-4 space-y-4">
+                <p class="text-sm text-slate-600">Selection list with bordered container and hover states.</p>
+                ${lwBoxedList([
+                  {
+                    title: "Documents",
+                    subtitle: "My personal documents",
+                    icon: "📄",
+                    selected: boxedSelected === "Documents",
+                    onClick: () => setBoxedSelected("Documents"),
+                  },
+                  {
+                    title: "Images",
+                    subtitle: "Photos and screenshots",
+                    icon: "🖼️",
+                    selected: boxedSelected === "Images",
+                    onClick: () => setBoxedSelected("Images"),
+                  },
+                  {
+                    title: "Music",
+                    subtitle: "Audio files and playlists",
+                    icon: "🎵",
+                    selected: boxedSelected === "Music",
+                    onClick: () => setBoxedSelected("Music"),
+                  },
+                  {
+                    title: "Videos",
+                    subtitle: "Movie clips and recordings",
+                    icon: "🎬",
+                    selected: boxedSelected === "Videos",
+                    onClick: () => setBoxedSelected("Videos"),
+                  },
+                ])}
+              </div>
+            `))}
+
+            <!-- Header Bar -->
+            ${lwGroup("Header Bar", lwCard(html`
+              <div class="p-6 space-y-4">
+                <p class="text-sm text-slate-500">Top bar with back button, centered title, and action buttons.</p>
+                ${lwHeaderBar(
+                  html`
+                    ${lwHeaderBarButton(
+                      html`<span>←</span>`,
+                      () => triggerBanner("info"),
+                      "Back"
+                    )}
+                  `,
+                  "Files",
+                  html`
+                    ${lwHeaderBarButton(
+                      html`<svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 14a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h1.59A1.65 1.65 0 0 0 4.63 9a1.65 1.65 0 0 0-1.82-.33l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82-.33h1.09A1.65 1.65 0 0 0 9 7h1a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09A1.65 1.65 0 0 0 13 7a1.65 1.65 0 0 0 1-1.51 1.65 1.65 0 0 0-1.82-.33l-.06-.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0 2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09A1.65 1.65 0 0 0 15 8a1.65 1.65 0 0 0 1 1.51v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1h.09a1.65 1.65 0 0 0 1-1.51V7a1.65 1.65 0 0 0-1.51-1H21a2 2 0 0 1-2 2 2 2 0 0 1-2 2v.09A1.65 1.65 0 0 0 18 14a1.65 1.65 0 0 0-1 1.51z"></path></svg>`,
+                      () => triggerBanner("success"),
+                      "More"
+                    )}
+                  `
+                )}
+              </div>
+            `))}
+            </div>
+            `)}
+
+            ${when(showSection("Feedback & Layout"), () => html`
+            <div id="sec-feedback" class="space-y-12">
             <!-- Segmented Control -->
             ${lwGroup("Segmented Control", lwCard(html`
               ${lwRow("Segmented Control", "Ideal for mode switching.", lwSegmentedControl([
@@ -286,82 +651,6 @@
               </div>
             `))}
 
-            <!-- Tabs -->
-            ${lwGroup("Tabs", lwCard(html`
-              ${lwTabs([
-                {
-                  label: "Overview",
-                  panel: html`
-                    <p class="text-sm text-slate-600">Overview tab content. General information about the current item.</p>
-                  `,
-                },
-                {
-                  label: "Details",
-                  panel: html`
-                    <p class="text-sm text-slate-600">Details tab content. Specific properties and metadata.</p>
-                  `,
-                },
-                {
-                  label: "Activity",
-                  panel: html`
-                    <p class="text-sm text-slate-600">Activity tab content. Recent changes and history.</p>
-                  `,
-                },
-              ], "Overview")}
-            `))}
-
-            <!-- Boxed List -->
-            ${lwGroup("Boxed List", lwCard(html`
-              <div class="p-4 space-y-4">
-                <p class="text-sm text-slate-600">Selection list with bordered container and hover states.</p>
-                ${lwBoxedList([
-                  {
-                    title: "Documents",
-                    subtitle: "My personal documents",
-                    icon: "📄",
-                    selected: boxedSelected === "Documents",
-                    onClick: () => setBoxedSelected("Documents"),
-                  },
-                  {
-                    title: "Images",
-                    subtitle: "Photos and screenshots",
-                    icon: "🖼️",
-                    selected: boxedSelected === "Images",
-                    onClick: () => setBoxedSelected("Images"),
-                  },
-                  {
-                    title: "Music",
-                    subtitle: "Audio files and playlists",
-                    icon: "🎵",
-                    selected: boxedSelected === "Music",
-                    onClick: () => setBoxedSelected("Music"),
-                  },
-                  {
-                    title: "Videos",
-                    subtitle: "Movie clips and recordings",
-                    icon: "🎬",
-                    selected: boxedSelected === "Videos",
-                    onClick: () => setBoxedSelected("Videos"),
-                  },
-                ])}
-              </div>
-            `))}
-
-            <!-- View Switcher -->
-            ${lwGroup("View Switcher", lwCard(html`
-              <div class="p-4 space-y-4">
-                <p class="text-sm text-slate-600">Pill-shaped toggle for switching between two views.</p>
-                <div class="flex items-center gap-4">
-                  ${lwViewSwitcher([
-                    { label: "Page 1", icon: "📄", onClick: () => setViewSwitcherValue("Page 1") },
-                    { label: "Page 2", icon: "📄", onClick: () => setViewSwitcherValue("Page 2") },
-                    { label: "Page 3", icon: "📄", badge: 3, onClick: () => setViewSwitcherValue("Page 3") },
-                  ], viewSwitcherValue)}
-                  <span class="text-sm text-slate-500">Current view: <strong>${viewSwitcherValue}</strong></span>
-                </div>
-              </div>
-            `))}
-
             <!-- Spinner -->
             ${lwGroup("Spinner", lwCard(html`
               <div class="p-4 space-y-4">
@@ -383,30 +672,6 @@
               </div>
             `))}
 
-            <!-- Header Bar -->
-            ${lwGroup("Header Bar", lwCard(html`
-              <div class="p-6 space-y-4">
-                <p class="text-sm text-slate-500">Top bar with back button, centered title, and action buttons.</p>
-                ${lwHeaderBar(
-                  html`
-                    ${lwHeaderBarButton(
-                      html`<span>←</span>`,
-                      () => triggerBanner("info"),
-                      "Back"
-                    )}
-                  `,
-                  "Files",
-                  html`
-                    ${lwHeaderBarButton(
-                      html`<svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 14a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h1.59A1.65 1.65 0 0 0 4.63 9a1.65 1.65 0 0 0-1.82-.33l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82-.33h1.09A1.65 1.65 0 0 0 9 7h1a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09A1.65 1.65 0 0 0 13 7a1.65 1.65 0 0 0 1-1.51 1.65 1.65 0 0 0-1.82-.33l-.06-.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0 2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09A1.65 1.65 0 0 0 15 8a1.65 1.65 0 0 0 1 1.51v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1h.09a1.65 1.65 0 0 0 1-1.51V7a1.65 1.65 0 0 0-1.51-1H21a2 2 0 0 1-2 2 2 2 0 0 1-2 2v.09A1.65 1.65 0 0 0 18 14a1.65 1.65 0 0 0-1 1.51z"></path></svg>`,
-                      () => triggerBanner("success"),
-                      "More"
-                    )}
-                  `
-                )}
-              </div>
-            `))}
-
             <!-- Wrap Box -->
             ${lwGroup("Wrap Box", lwCard(html`
               <div class="p-6 space-y-4">
@@ -421,56 +686,79 @@
                 `)}
               </div>
             `))}
+            </div>
+            `)}
 
+            ${when(showSection("Menus & Actions"), () => html`
+            <div id="sec-menus" class="space-y-12">
             <!-- Menus & Split Buttons -->
             ${lwGroup("Menus & Split Buttons", lwCard(html`
               <div class="p-6 space-y-6">
                 <p class="text-sm text-slate-500">
-                  Dropdown menus positioned with <code>floating-ui</code>
+                  Popover menus positioned with <code>floating-ui</code>
                   (<code>computePosition</code> + <code>autoUpdate</code> +
                   <code>flip</code> + <code>shift</code> + <code>offset</code>).
-                  Click outside any open menu to close it.
+                  Includes <code>lwMenuSection</code>, <code>lwMenuCheckItem</code>, and <code>lwMenuRadioItem</code>.
                 </p>
 
                 <!-- Menu Button Examples -->
                 <div class="space-y-4">
-                  <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest px-2">Menu Button</h4>
-                  <div class="flex flex-wrap gap-4 items-start">
-                    <div class="flex items-center gap-4">
-                      ${lwMenuButton(
-                        "Actions",
-                        html`
-                          ${lwMenuItem("Download", () => triggerBanner("success"))}
-                          ${lwMenuItem("Duplicate", () => triggerBanner("info"))}
-                          ${lwMenuSeparator()}
+                  <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest px-2">Menu Buttons &amp; Helpers</h4>
+                  <div class="flex flex-wrap gap-4 items-center">
+                    ${lwMenuButton(
+                      "Actions ▾",
+                      html`
+                        ${lwMenuSection("File Actions", html`
+                          ${lwMenuItem("Download", () => triggerBanner("success"), false, html`<span>⬇️</span>`)}
+                          ${lwMenuItem("Duplicate", () => triggerBanner("info"), false, html`<span>📋</span>`)}
+                        `)}
+                        ${lwMenuSeparator()}
+                        ${lwMenuSection("Danger Zone", html`
                           ${lwMenuItem("Delete", () => triggerBanner("error"), false, html`
                             <svg class="text-red-500 h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">
                               <path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" />
                             </svg>
                           `)}
-                          ${lwMenuItem("Disabled", () => {}, true)}
-                        `
-                      )}
-                    </div>
+                          ${lwMenuItem("Archive (Disabled)", () => {}, true)}
+                        `)}
+                      `
+                    )}
 
-                    <div class="flex items-center gap-4">
-                      ${lwMenuButton(
-                        "More ▸",
-                        html`
-                          ${lwMenuItem("Export PDF", () => triggerBanner("success"))}
-                          ${lwMenuItem("Export CSV", () => triggerBanner("info"))}
-                          ${lwMenuSeparator()}
-                          ${lwMenuItem("Print…", () => triggerBanner("info"))}
-                        `
-                      )}
-                    </div>
+                    ${lwMenuButton(
+                      "View Options ▾",
+                      html`
+                        ${lwMenuSection("Display", html`
+                          ${lwMenuCheckItem("Auto-Save", menuChecks.autoSave, () => setMenuChecks({ ...menuChecks, autoSave: !menuChecks.autoSave }))}
+                          ${lwMenuCheckItem("Show Grid", menuChecks.showGrid, () => setMenuChecks({ ...menuChecks, showGrid: !menuChecks.showGrid }))}
+                          ${lwMenuCheckItem("Compact Mode", menuChecks.compact, () => setMenuChecks({ ...menuChecks, compact: !menuChecks.compact }))}
+                        `)}
+                        ${lwMenuSeparator()}
+                        ${lwMenuSection("Sort By", html`
+                          ${lwMenuRadioItem("Name", menuSort === "name", () => setMenuSort("name"))}
+                          ${lwMenuRadioItem("Date Modified", menuSort === "date", () => setMenuSort("date"))}
+                          ${lwMenuRadioItem("Size", menuSort === "size", () => setMenuSort("size"))}
+                        `)}
+                      `,
+                      { buttonClass: "btn btn-secondary btn-pill px-4" }
+                    )}
+
+                    ${lwMenuButton(
+                      "Export",
+                      html`
+                        ${lwMenuItem("Export XLSX", () => triggerBanner("success"))}
+                        ${lwMenuItem("Export CSV", () => triggerBanner("info"))}
+                        ${lwMenuSeparator()}
+                        ${lwMenuItem("Print…", () => triggerBanner("info"))}
+                      `,
+                      { buttonClass: "btn btn-primary btn-pill px-4", icon: html`<span>📤</span>` }
+                    )}
                   </div>
                 </div>
 
                 <!-- Split Button Examples -->
                 <div class="space-y-4">
-                  <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest px-2">Split Button</h4>
-                  <div class="flex flex-wrap gap-4 items-start">
+                  <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest px-2">Split Buttons</h4>
+                  <div class="flex flex-wrap gap-4 items-center">
                     ${lwSplitButton(
                       "Save",
                       () => setSplitCount((c) => c + 1),
@@ -479,9 +767,32 @@
                         ${lwMenuItem("Save All", () => triggerBanner("success"))}
                         ${lwMenuSeparator()}
                         ${lwMenuItem("Save a Copy…", () => triggerBanner("info"))}
-                      `
+                      `,
+                      { icon: html`<span>💾</span>` }
                     )}
-                    <span class="text-sm text-slate-500 self-start">Saved ${splitCount} time(s)</span>
+
+                    ${lwSplitButton(
+                      "Export",
+                      () => triggerBanner("success"),
+                      html`
+                        ${lwMenuItem("Excel (.xlsx)", () => triggerBanner("success"))}
+                        ${lwMenuItem("CSV (.csv)", () => triggerBanner("info"))}
+                        ${lwMenuItem("JSON (.json)", () => triggerBanner("info"))}
+                      `,
+                      { variant: "secondary", pill: true }
+                    )}
+
+                    ${lwSplitButton(
+                      "Delete",
+                      () => triggerBanner("error"),
+                      html`
+                        ${lwMenuItem("Move to Trash", () => triggerBanner("info"))}
+                        ${lwMenuItem("Delete Permanently", () => triggerBanner("error"))}
+                      `,
+                      { variant: "destructive" }
+                    )}
+
+                    <span class="text-sm text-slate-500">Saved ${splitCount} time(s)</span>
                   </div>
                 </div>
               </div>
@@ -517,18 +828,38 @@
                 </div>
               </div>
             </section>
+            </div>
+            `)}
 
           </div>
 
-          <!-- Sidebar Example -->
-          <div slot="utility">
-            ${lwGroup("Quick Actions", lwCard(html`
-              ${lwRow("Success", null, html`<button class="btn btn-flat" @click="${() => triggerBanner('success')}">Show</button>`)}
-              ${lwRow("Warning", null, html`<button class="btn btn-flat text-orange-600" @click="${() => triggerBanner('error')}">Show</button>`)}
+          <!-- Improved Sidebar Example -->
+          <div slot="utility" class="space-y-6">
+            ${lwGroup("Jump to Section", lwCard(html`
+              ${lwNavigationRow("Rows & Form Controls", "Switches, sliders, entries", () => jumpToSection("sec-rows", "Rows & Forms"), "🎛️")}
+              ${lwNavigationRow("Navigation Patterns", "SplitView, NavView, Carousel", () => jumpToSection("sec-navigation", "Navigation"), "🧭")}
+              ${lwNavigationRow("Feedback & Layout", "Banners, toasts, dialogs", () => jumpToSection("sec-feedback", "Feedback & Layout"), "💬")}
+              ${lwNavigationRow("Menus & Split Buttons", "Popovers, check/radio items", () => jumpToSection("sec-menus", "Menus & Actions"), "▾")}
             `))}
-            <div class="p-4 bg-slate-50 rounded-2xl border border-slate-200 mt-6">
-              <p class="text-[11px] text-slate-500 font-medium leading-relaxed">
-                This sidebar demonstrates how the <code class="bg-white/80 px-1 rounded">utility</code> slot in <code class="bg-white/80 px-1 rounded">app-layout</code> can be used for secondary controls.
+
+            ${lwGroup("Live Showcase State", lwCard(html`
+              ${lwRow("Split View Pane", null, lwBadge(splitNavId))}
+              ${lwRow("Nav Stack Depth", null, lwBadge(navStack.length))}
+              ${lwRow("Active View", null, lwBadge(viewSwitcherValue))}
+              ${lwRow("Menu Sort", null, lwBadge(menuSort))}
+              ${lwRow("Split Saves", null, lwBadge(splitCount))}
+            `))}
+
+            ${lwGroup("Quick Actions", lwCard(html`
+              ${lwRow("Success Banner", null, html`<button class="btn btn-flat" @click="${() => triggerBanner('success')}">Show</button>`)}
+              ${lwRow("Error Banner", null, html`<button class="btn btn-flat text-red-600" @click="${() => triggerBanner('error')}">Show</button>`)}
+              ${lwRow("Toast Notice", null, html`<button class="btn btn-flat" @click="${() => showToast('info')}">Pop</button>`)}
+            `))}
+
+            <div class="p-4 rounded-2xl border border-slate-200 space-y-2">
+              <p class="text-xs font-bold uppercase tracking-wider text-slate-400">About utility slot</p>
+              <p class="text-xs text-slate-500 leading-relaxed">
+                This sidebar uses <code>&lt;div slot="utility"&gt;</code> inside <code>&lt;app-layout utility-open&gt;</code>. Toggle it anytime with the sidebar button in the top-right header bar.
               </p>
             </div>
           </div>

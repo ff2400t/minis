@@ -87,16 +87,16 @@
 [data-theme="dark"] {
   /* ---- Adwaita / Libadwaita Colors (GNOME HIG Dark Palette) ---- */
   --adw-window-bg: #1e1e1e;
-  --adw-window-fg: rgba(255, 255, 255, 0.87);
+  --adw-window-fg: rgba(255, 255, 255, 0.94);
   --adw-view-bg: #2a2a2a;
-  --adw-view-fg: #e0e0e0;
+  --adw-view-fg: #f0f0f0;
   --adw-header-bg: #2e2e2e;
   --adw-accent-bg: #4d96ff;
   --adw-accent-fg: #ffffff;
   --adw-accent-hover: #6aabff;
   --adw-accent-active: #3a7edb;
   --adw-card-bg: #2a2a2a;
-  --adw-card-border: color-mix(in srgb, currentColor 12%, transparent);
+  --adw-card-border: color-mix(in srgb, currentColor 16%, transparent);
   --adw-destructive-bg: #e53935;
   --adw-destructive-fg: #ffffff;
   --adw-destructive-hover: #ff5252;
@@ -139,7 +139,7 @@
   --success: var(--adw-success-bg);
 
   --text-main: var(--adw-window-fg);
-  --text-muted: rgba(255, 255, 255, 0.54);
+  --text-muted: rgba(255, 255, 255, 0.72);
   --text-on-primary: var(--adw-accent-fg);
 
   --bg-main: var(--adw-window-bg);
@@ -712,6 +712,53 @@ body {
   background-color: color-mix(in srgb, var(--primary) 12%, white);
 }
 
+/* Dark Mode Utility Contrast Overrides */
+[data-theme="dark"] .text-slate-400,
+[data-theme="dark"] .text-gray-400 {
+  color: #cbd5e1;
+}
+[data-theme="dark"] .text-slate-500,
+[data-theme="dark"] .text-gray-500 {
+  color: #d1d5db;
+}
+[data-theme="dark"] .text-slate-600,
+[data-theme="dark"] .text-gray-600 {
+  color: #e5e7eb;
+}
+[data-theme="dark"] .text-slate-700,
+[data-theme="dark"] .text-gray-700 {
+  color: #f3f4f6;
+}
+[data-theme="dark"] .text-slate-800,
+[data-theme="dark"] .text-gray-800,
+[data-theme="dark"] .text-slate-900 {
+  color: #ffffff;
+}
+[data-theme="dark"] .text-blue-600 {
+  color: #60a5fa;
+}
+[data-theme="dark"] .text-red-500,
+[data-theme="dark"] .text-red-600 {
+  color: #f87171;
+}
+[data-theme="dark"] .text-green-600 {
+  color: #4ade80;
+}
+[data-theme="dark"] .text-orange-600 {
+  color: #fb923c;
+}
+[data-theme="dark"] .bg-white,
+[data-theme="dark"] .bg-slate-50,
+[data-theme="dark"] .bg-slate-100,
+[data-theme="dark"] .bg-gray-50,
+[data-theme="dark"] .bg-gray-100 {
+  background-color: var(--adw-card-bg);
+}
+[data-theme="dark"] .border-slate-100,
+[data-theme="dark"] .border-slate-200 {
+  border-color: var(--adw-card-border);
+}
+
 /* ========================================================================
    Libadwaita Header Bar
    ======================================================================== */
@@ -825,12 +872,19 @@ body {
 }
 
 .btn-secondary {
-  background-color: #ffffff;
+  background-color: var(--adw-card-bg);
   border-color: var(--adw-card-border);
   color: var(--adw-window-fg);
 }
 .btn-secondary:hover:not(:disabled) {
-  background-color: #f6f6f6;
+  background-color: color-mix(in srgb, currentColor 6%, var(--adw-card-bg));
+}
+[data-theme="dark"] .btn-secondary {
+  background-color: #3a3a3a;
+  color: #ffffff;
+}
+[data-theme="dark"] .btn-secondary:hover:not(:disabled) {
+  background-color: #484848;
 }
 
 .btn-flat {
@@ -1027,16 +1081,15 @@ select:focus {
 }
 
 .adw-menu {
-  position: absolute;
-  z-index: 50;
+  position: fixed;
+  z-index: 9999;
   min-width: 180px;
-  max-width: 400px;
+  max-width: min(400px, calc(100vw - 16px));
   background-color: var(--adw-card-bg);
   border: 1px solid var(--adw-card-border);
   border-radius: var(--radius);
   box-shadow: var(--shadow-lg);
   padding: 4px 0;
-  margin-top: 6px;
   outline: none;
   animation: menu-fade 0.15s ease-out;
 }
@@ -1093,37 +1146,80 @@ select:focus {
   margin: 4px 0;
 }
 
+.adw-menu-section-title {
+  padding: 6px 12px 4px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.adw-menu-check-indicator {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--adw-accent-bg);
+}
+
+.adw-menu-item:not(:disabled):hover .adw-menu-check-indicator {
+  color: var(--adw-accent-fg);
+}
+
 /* ========================================================================
    Libadwaita Split Button
    ======================================================================== */
 .adw-split-button {
   display: inline-flex;
+  position: relative;
   border-radius: var(--radius);
-  border: 1px solid transparent;
-  overflow: hidden;
+  border: 1px solid var(--adw-card-border);
+  box-shadow: var(--shadow-sm);
+}
+
+.adw-split-button.btn-pill {
+  border-radius: var(--radius-full);
 }
 
 .adw-split-button__action {
   flex: 1;
   border-radius: 0;
-  border-right: 1px solid var(--adw-card-border);
+  border-top-left-radius: calc(var(--radius) - 1px);
+  border-bottom-left-radius: calc(var(--radius) - 1px);
+  border: none;
+  border-right: 1px solid color-mix(in srgb, currentColor 18%, transparent);
   text-align: left;
   justify-content: flex-start;
-  padding: 6px 12px;
-}
-
-.adw-split-button__action:hover {
-  background-color: color-mix(in srgb, var(--primary) 10%, transparent);
+  padding: 6px 14px;
+  gap: 6px;
 }
 
 .adw-split-button__toggle {
   border-radius: 0;
+  border-top-right-radius: calc(var(--radius) - 1px);
+  border-bottom-right-radius: calc(var(--radius) - 1px);
+  border: none;
   padding: 6px 10px;
   min-width: 34px;
   min-height: 34px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.adw-split-button.btn-pill .adw-split-button__action {
+  border-top-left-radius: var(--radius-full);
+  border-bottom-left-radius: var(--radius-full);
+}
+
+.adw-split-button.btn-pill .adw-split-button__toggle {
+  border-top-right-radius: var(--radius-full);
+  border-bottom-right-radius: var(--radius-full);
 }
 
 .adw-split-button__toggle svg {
@@ -2152,7 +2248,350 @@ select:focus {
 }
 
 /* ========================================================================
-   Libadwaita Navigation Split View (from sample-dark/navigation-split-view-dark.png)
+   Libadwaita Sidebar & Navigation Split View
+   ======================================================================== */
+.lw-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  background-color: var(--adw-header-bg);
+  border: 1px solid var(--adw-card-border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.lw-sidebar-header {
+  padding: 12px 14px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--adw-window-fg);
+  border-bottom: 1px solid var(--adw-card-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.lw-sidebar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  flex: 1;
+  overflow-y: auto;
+}
+
+.lw-sidebar-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--adw-window-fg);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.lw-sidebar-item:hover {
+  background-color: color-mix(in srgb, currentColor 7%, transparent);
+}
+
+.lw-sidebar-item.selected {
+  background-color: color-mix(in srgb, var(--adw-accent-bg) 16%, transparent);
+  color: var(--adw-accent-bg);
+  font-weight: 600;
+}
+
+.lw-sidebar-item-label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lw-sidebar-footer {
+  padding: 10px 12px;
+  border-top: 1px solid var(--adw-card-border);
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+/* Navigation Split View (AdwNavigationSplitView) */
+.lw-nav-split-view {
+  display: flex;
+  min-height: 360px;
+  border: 1px solid var(--adw-card-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--adw-card-bg);
+  overflow: hidden;
+  position: relative;
+}
+
+.lw-nav-split-sidebar {
+  width: 240px;
+  background-color: var(--adw-header-bg);
+  border-right: 1px solid var(--adw-card-border);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.lw-nav-split-content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background-color: var(--adw-view-bg);
+}
+
+.lw-nav-split-pane-header {
+  min-height: 46px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--adw-card-border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 700;
+  font-size: 0.9rem;
+}
+
+.lw-nav-split-pane-body {
+  flex: 1;
+  padding: 16px;
+  overflow-y: auto;
+}
+
+.lw-nav-split-mobile-toggle {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .lw-nav-split-sidebar {
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 20;
+    box-shadow: var(--shadow-lg);
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+  }
+  .lw-nav-split-sidebar.open {
+    transform: translateX(0);
+  }
+  .lw-nav-split-mobile-toggle {
+    display: inline-flex;
+  }
+}
+
+/* ========================================================================
+   Libadwaita Navigation View (AdwNavigationView) & Navigation Row
+   ======================================================================== */
+.lw-nav-view {
+  border: 1px solid var(--adw-card-border);
+  border-radius: var(--radius-lg);
+  background-color: var(--adw-card-bg);
+  overflow: hidden;
+}
+
+.lw-nav-view-body {
+  padding: 16px;
+}
+
+.lw-nav-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 16px;
+  border: none;
+  border-bottom: 1px solid var(--adw-card-border);
+  background: transparent;
+  color: var(--adw-window-fg);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.lw-nav-row:last-child {
+  border-bottom: none;
+}
+
+.lw-nav-row:hover {
+  background-color: color-mix(in srgb, currentColor 5%, transparent);
+}
+
+.lw-nav-row-chevron {
+  color: var(--text-muted);
+  font-size: 1.1rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+/* ========================================================================
+   Libadwaita View Switcher Bar (AdwViewSwitcherBar)
+   ======================================================================== */
+.lw-view-switcher-bar {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-around;
+  background-color: var(--adw-header-bg);
+  border-top: 1px solid var(--adw-card-border);
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  padding: 4px 8px;
+}
+
+.lw-view-switcher-bar-item {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.lw-view-switcher-bar-item:hover {
+  background-color: color-mix(in srgb, currentColor 6%, transparent);
+  color: var(--adw-window-fg);
+}
+
+.lw-view-switcher-bar-item.active {
+  color: var(--adw-accent-bg);
+  background-color: color-mix(in srgb, var(--adw-accent-bg) 12%, transparent);
+}
+
+.lw-view-switcher-bar-badge {
+  position: absolute;
+  top: 2px;
+  right: calc(50% - 22px);
+  background-color: var(--adw-accent-bg);
+  color: var(--adw-accent-fg);
+  border-radius: var(--radius-full);
+  padding: 1px 5px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+/* ========================================================================
+   Libadwaita Path Bar / Breadcrumbs
+   ======================================================================== */
+.lw-path-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  background-color: color-mix(in srgb, currentColor 5%, transparent);
+  border: 1px solid var(--adw-card-border);
+  border-radius: var(--radius);
+}
+
+.lw-path-bar-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: none;
+  border-radius: calc(var(--radius) - 2px);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.lw-path-bar-item:hover {
+  background-color: color-mix(in srgb, currentColor 8%, transparent);
+  color: var(--adw-window-fg);
+}
+
+.lw-path-bar-item.active {
+  background-color: var(--adw-card-bg);
+  color: var(--adw-window-fg);
+  box-shadow: var(--shadow-sm);
+}
+
+.lw-path-bar-sep {
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  user-select: none;
+}
+
+/* ========================================================================
+   Libadwaita Carousel (AdwCarousel)
+   ======================================================================== */
+.lw-carousel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lw-carousel-viewport {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--adw-card-border);
+  background-color: var(--adw-view-bg);
+}
+
+.lw-carousel-track {
+  display: flex;
+  transition: transform 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+}
+
+.lw-carousel-slide {
+  flex: 0 0 100%;
+  min-width: 100%;
+  padding: 24px;
+  box-sizing: border-box;
+}
+
+.lw-carousel-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lw-carousel-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.lw-carousel-dot {
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-full);
+  background-color: color-mix(in srgb, currentColor 25%, transparent);
+  cursor: pointer;
+  transition: width 0.2s ease, background-color 0.2s ease;
+}
+
+.lw-carousel-dot.active {
+  width: 20px;
+  background-color: var(--adw-accent-bg);
 }
 
 /* ========================================================================
