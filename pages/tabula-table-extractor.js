@@ -1,4 +1,5 @@
 import { html, render } from "/vendor/lit-html.js";
+import { virtual, useState, useEffect } from "/vendor/haunted.js";
 import {
   lwCard,
   lwGroup,
@@ -6,6 +7,7 @@ import {
   lwSegmentedControl,
   lwStatusPage,
 } from "/components/libadwaita-ui.js";
+import { createViewportController } from "./tabula-viewport-controller.js";
 import {
   extractFilledRectsFromOpList,
   detectRowBackgroundBands,
@@ -295,22 +297,65 @@ let rawPageTextItems = [];
 let streamColumnDividers = [];
 let streamRowBands = [];
 let latticeResult = null;
+let pageDataCache = new Map(); // { pageNum -> { textItems, opList, rowBands, rowBandsKey } }
+let extractionSeq = 0;
 
-async function detectPageRowBands(page, area = null) {
+function clearPageDataCache(pageNum = null) {
+  if (pageNum === null) {
+    pageDataCache.clear();
+  } else {
+    pageDataCache.delete(pageNum);
+  }
+}
+
+async function getCachedPageOpList(page, pageNum = null) {
+  if (pageNum !== null && pageDataCache.has(pageNum)) {
+    const entry = pageDataCache.get(pageNum);
+    if (entry.opList) return entry.opList;
+  }
+  const opList = await page.getOperatorList();
+  if (pageNum !== null) {
+    const entry = pageDataCache.get(pageNum) || {};
+    entry.opList = opList;
+    pageDataCache.set(pageNum, entry);
+  }
+  return opList;
+}
+
+async function detectPageRowBands(page, area = null, pageNum = null) {
   const s = store.getState();
   const adv = s.advanced || DEFAULT_ADVANCED;
   if (s.detectRowBands === false || adv.detectRowBands === false) return [];
+  const minBandHeight = Math.max(4, adv.maxBorderThickness ?? 8);
+  const minRowHeight = Math.max(2, adv.minRowHeight ?? 8);
+  const areaKey = area ? `${Math.round(area.y1)}:${Math.round(area.y2)}` : 'full';
+  const cacheKey = `${minBandHeight}:${minRowHeight}:${areaKey}`;
+
+  if (pageNum !== null && pageDataCache.has(pageNum)) {
+    const entry = pageDataCache.get(pageNum);
+    if (entry.rowBandsKey === cacheKey && Array.isArray(entry.rowBands)) {
+      return entry.rowBands;
+    }
+  }
+
   try {
-    const opList = await page.getOperatorList();
+    const opList = await getCachedPageOpList(page, pageNum);
     const filledRects = extractFilledRectsFromOpList(opList, pdfjsLib.OPS, {
-      minBandHeight: Math.max(4, adv.maxBorderThickness ?? 8),
+      minBandHeight,
       minBandWidth: 40,
       pageObjs: page.objs,
     });
-    return detectRowBackgroundBands(filledRects, area, {
-      minRowHeight: Math.max(2, adv.minRowHeight ?? 8),
+    const bands = detectRowBackgroundBands(filledRects, area, {
+      minRowHeight,
       minBandWidth: 40,
     });
+    if (pageNum !== null) {
+      const entry = pageDataCache.get(pageNum) || {};
+      entry.rowBands = bands;
+      entry.rowBandsKey = cacheKey;
+      pageDataCache.set(pageNum, entry);
+    }
+    return bands;
   } catch (err) {
     console.warn('Row background band detection skipped:', err);
     return [];
@@ -321,7 +366,6 @@ let customColumnDividers = {};    // per-page overrides  { pageNum: [x, ...] }
 let globalCropArea = null;        // global default crop applied to all pages
 let globalColumnDividers = null;  // global default cuts applied to all pages  [x, ...]
 let pageOverrideFlags = {};       // { pageNum: true } – pages the user explicitly customized
-let hoveredCutIdx = -1;
 
 // Helper: resolve effective crop for a page (page-override > global > null)
 function getEffectiveCrop(pageNum) {
@@ -373,13 +417,6 @@ function resetCurrentPageToGlobal() {
 function markPageOverride(pageNum) {
   pageOverrideFlags[pageNum] = true;
 }
-
-let dragAction = 'none';
-let activeHandle = null;
-let dragCutIdx = -1;
-let dragStartX = 0;
-let dragStartY = 0;
-let initialCropState = null;
 
 // --- Tabula Extraction Algorithms ---
 
@@ -554,14 +591,14 @@ function parseTabulaStream(items, yTolerance = 6, area = null, userDividers = nu
   return { matrix: finalMatrix, dividers, colBounds, rowBands: rowBands || [] };
 }
 
-async function parseTabulaLattice(page, textItems, area = null) {
+async function parseTabulaLattice(page, textItems, area = null, pageNum = null) {
   const adv = store.getState().advanced || DEFAULT_ADVANCED;
   const minLineLen = Math.max(2, adv.minLineLength ?? 14);
   const maxThickness = Math.max(1, adv.maxBorderThickness ?? 8);
   const minColW = Math.max(2, adv.minColWidth ?? 14);
   const minRowH = Math.max(2, adv.minRowHeight ?? 8);
 
-  const opList = await page.getOperatorList();
+  const opList = await getCachedPageOpList(page, pageNum);
   const OPS = pdfjsLib.OPS;
   const lines = [];
   let ctm = [1, 0, 0, 1, 0, 0];
@@ -859,8 +896,9 @@ function autoDetectTableArea(items) {
 async function autoSelectMode() {
   if (!currentPdfDoc || !store.getState().autoMode) return;
   try {
-    const page = await currentPdfDoc.getPage(store.getState().currentPage);
-    const opList = await page.getOperatorList();
+    const pageNum = store.getState().currentPage;
+    const page = await currentPdfDoc.getPage(pageNum);
+    const opList = await getCachedPageOpList(page, pageNum);
     const OPS = pdfjsLib.OPS;
 
     let lineOpCount = 0;
@@ -901,6 +939,7 @@ async function loadPDF(source, name = 'document.pdf', options = {}) {
   pageCropAreas = {};
   customColumnDividers = {};
   pageOverrideFlags = {};
+  clearPageDataCache();
   if (!preserveTemplates) {
     globalCropArea = null;
     globalColumnDividers = null;
@@ -963,8 +1002,16 @@ async function renderPage(pageNum) {
     }
 
     if (!store.getState().ocrActive) {
-      const tc = await page.getTextContent();
-      rawPageTextItems = tc.items;
+      const cached = pageDataCache.get(pageNum);
+      if (cached && cached.textItems) {
+        rawPageTextItems = cached.textItems;
+      } else {
+        const tc = await page.getTextContent();
+        rawPageTextItems = tc.items;
+        const entry = cached || {};
+        entry.textItems = tc.items;
+        pageDataCache.set(pageNum, entry);
+      }
     }
 
     if (store.getState().autoMode) {
@@ -1024,30 +1071,38 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
 
   for (const p of pageIndices) {
     if (onProgress) onProgress(p, pdfDoc.numPages);
-    await new Promise(r => setTimeout(r, 0));
+    if (scope === 'file') {
+      await new Promise(r => setTimeout(r, 0));
+    }
 
     const page = await pdfDoc.getPage(p);
     let items;
-    if (p === currentPage && cachedPageItems && cachedPageItems.length && (ocrActive || scope === 'file')) {
+    if (p === currentPage && cachedPageItems && cachedPageItems.length > 0) {
       items = cachedPageItems;
-    } else if (p === currentPage && cachedPageItems && ocrActive) {
-      items = cachedPageItems;
+    } else if (pdfDoc === currentPdfDoc && pageDataCache.get(p)?.textItems) {
+      items = pageDataCache.get(p).textItems;
     } else {
       const tc = await page.getTextContent();
       items = tc.items;
+      if (pdfDoc === currentPdfDoc) {
+        const entry = pageDataCache.get(p) || {};
+        entry.textItems = items;
+        pageDataCache.set(p, entry);
+      }
     }
 
+    const cachePageNum = pdfDoc === currentPdfDoc ? p : null;
     const pageCrop = getCropForPage ? getCropForPage(p, items) : autoDetectTableArea(items);
     const userCuts = getCutsForPage ? getCutsForPage(p) : null;
     let pMatrix = [];
 
     if (mode === 'lattice') {
       lastStreamRowBands = [];
-      const res = await parseTabulaLattice(page, items, pageCrop);
+      const res = await parseTabulaLattice(page, items, pageCrop, cachePageNum);
       lastLatticeResult = res;
       if (res.error || !res.matrix || res.matrix.length === 0) {
         if (scope === 'file') {
-          const rowBands = detectRowBands ? await detectPageRowBands(page, pageCrop) : [];
+          const rowBands = detectRowBands ? await detectPageRowBands(page, pageCrop, cachePageNum) : [];
           lastStreamRowBands = rowBands;
           const streamRes = parseTabulaStream(items, yTolerance, pageCrop, userCuts, rowBands);
           pMatrix = streamRes.matrix || [];
@@ -1059,7 +1114,7 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
         pMatrix = res.matrix || [];
       }
     } else {
-      const rowBands = (ocrActive || !detectRowBands) ? [] : await detectPageRowBands(page, pageCrop);
+      const rowBands = (ocrActive || !detectRowBands) ? [] : await detectPageRowBands(page, pageCrop, cachePageNum);
       lastStreamRowBands = rowBands;
       const res = parseTabulaStream(items, yTolerance, pageCrop, userCuts, rowBands);
       lastStreamDividers = res.dividers || [];
@@ -1086,12 +1141,29 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
   };
 }
 
-async function runExtraction() {
+async function runExtraction({ silentFast = false } = {}) {
   if (!currentPdfDoc) return;
   const s = store.getState();
+  const seq = ++extractionSeq;
+  let showedLoading = false;
+  let loadingTimer = null;
+
+  const showLoading = (msg) => {
+    showedLoading = true;
+    store.dispatch({ type: 'SET_LOADING', payload: msg });
+  };
 
   try {
     const currentPageNum = s.currentPage;
+    if (!silentFast && s.scope === 'file') {
+      showLoading(`Extracting Page 1 of ${currentPdfDoc.numPages}...`);
+    } else if (!silentFast) {
+      // Avoid triggering a full App re-render for instant cached single-page edits
+      loadingTimer = setTimeout(() => {
+        if (seq === extractionSeq) showLoading('Extracting page table...');
+      }, 150);
+    }
+
     const result = await extractTableFromPdfDoc(currentPdfDoc, {
       mode: s.mode,
       scope: s.scope,
@@ -1104,12 +1176,19 @@ async function runExtraction() {
       getCropForPage: (p) => getEffectiveCrop(p),
       getCutsForPage: (p) => getEffectiveCuts(p),
       onProgress: (p, total) => {
-        store.dispatch({
-          type: 'SET_LOADING',
-          payload: s.scope === 'file' ? `Extracting Page ${p} of ${total}...` : 'Extracting page table...'
-        });
+        if (s.scope === 'file' && seq === extractionSeq) {
+          showLoading(`Extracting Page ${p} of ${total}...`);
+        }
       }
     });
+
+    if (loadingTimer) {
+      clearTimeout(loadingTimer);
+      loadingTimer = null;
+    }
+
+    // Discard stale extraction results superseded by a newer gesture/commit
+    if (seq !== extractionSeq) return;
 
     if (s.scope === 'file' && result.streamFallbackCount > 0 && s.mode === 'lattice') {
       showToast(`${result.streamFallbackCount} page(s) lacked ruling lines and automatically fell back to Stream extraction.`, 'info');
@@ -1146,18 +1225,21 @@ async function runExtraction() {
     console.error('Extraction error:', err);
     showToast('Extraction failed: ' + err.message, 'error');
   } finally {
-    store.dispatch({ type: 'SET_LOADING', payload: null });
+    if (loadingTimer) clearTimeout(loadingTimer);
+    if (showedLoading && seq === extractionSeq) {
+      store.dispatch({ type: 'SET_LOADING', payload: null });
+    }
   }
 }
 
 // --- Interactive Viewport Overlay & Crop Handlers ---
 
-function updateCropBoxVisual() {
+function updateCropBoxVisual(cropOverride = null) {
   const cropBox = document.getElementById('cropBox');
   if (!cropBox) return;
 
   const pageNum = store.getState().currentPage;
-  const cropArea = getEffectiveCrop(pageNum);
+  const cropArea = cropOverride || getEffectiveCrop(pageNum);
   if (!cropArea || !currentRenderedViewport) {
     cropBox.style.display = 'none';
     return;
@@ -1173,7 +1255,7 @@ function updateCropBoxVisual() {
   cropBox.style.display = 'block';
 }
 
-function drawDebugOverlay() {
+function drawDebugOverlay(cutsOverride = null, cropOverride = null, hoverOverride = null) {
   const overlayCanvas = document.getElementById('overlayCanvas');
   if (!overlayCanvas || !currentRenderedViewport) return;
 
@@ -1184,7 +1266,10 @@ function drawDebugOverlay() {
   const vp = currentRenderedViewport;
   const s = store.getState();
   const pageNum = s.currentPage;
-  const cropArea = getEffectiveCrop(pageNum);
+  const cropArea = cropOverride || getEffectiveCrop(pageNum);
+  const activeHoverIdx = hoverOverride !== null
+    ? hoverOverride
+    : (viewportController ? viewportController.getHoveredCutIdx() : -1);
 
   if (s.mode === 'stream' && streamRowBands.length > 0 && s.detectRowBands) {
     oCtx.save();
@@ -1206,15 +1291,33 @@ function drawDebugOverlay() {
     oCtx.restore();
   }
 
-  if (s.mode === 'stream' && streamColumnDividers.length > 0) {
+  if (s.mode === 'lattice' && latticeResult && latticeResult.lines) {
+    oCtx.lineWidth = 1.5;
+    oCtx.strokeStyle = 'rgba(59, 130, 246, 0.75)';
+    latticeResult.lines.forEach(l => {
+      const [p1x, p1y] = vp.convertToViewportPoint(l.x1, l.y1);
+      const [p2x, p2y] = vp.convertToViewportPoint(l.x2, l.y2);
+      oCtx.beginPath();
+      oCtx.moveTo(p1x, p1y);
+      oCtx.lineTo(p2x, p2y);
+      oCtx.stroke();
+    });
+  }
+
+  // Always draw cuts when present in Stream mode, or when user explicitly added cuts
+  const activeCuts = cutsOverride !== null
+    ? cutsOverride
+    : (s.mode === 'stream' ? streamColumnDividers : (getEffectiveCuts(pageNum) || []));
+
+  if (activeCuts && activeCuts.length > 0 && (s.mode === 'stream' || cutsOverride !== null || s.isEditCutsMode)) {
     const yTop = cropArea ? cropArea.y2 : vp.viewBox[3];
     const yBottom = cropArea ? cropArea.y1 : 0;
 
-    streamColumnDividers.forEach((x, idx) => {
+    activeCuts.forEach((x, idx) => {
       const [px1, py1] = vp.convertToViewportPoint(x, yTop);
       const [px2, py2] = vp.convertToViewportPoint(x, yBottom);
 
-      const isHovered = idx === hoveredCutIdx;
+      const isHovered = idx === activeHoverIdx;
       oCtx.lineWidth = isHovered ? 3 : 1.5;
       oCtx.strokeStyle = isHovered ? '#f59e0b' : 'rgba(239, 68, 68, 0.85)';
       oCtx.setLineDash(isHovered ? [] : [4, 4]);
@@ -1231,17 +1334,6 @@ function drawDebugOverlay() {
       }
     });
     oCtx.setLineDash([]);
-  } else if (s.mode === 'lattice' && latticeResult && latticeResult.lines) {
-    oCtx.lineWidth = 1.5;
-    oCtx.strokeStyle = 'rgba(59, 130, 246, 0.75)';
-    latticeResult.lines.forEach(l => {
-      const [p1x, p1y] = vp.convertToViewportPoint(l.x1, l.y1);
-      const [p2x, p2y] = vp.convertToViewportPoint(l.x2, l.y2);
-      oCtx.beginPath();
-      oCtx.moveTo(p1x, p1y);
-      oCtx.lineTo(p2x, p2y);
-      oCtx.stroke();
-    });
   }
 
   // Draw OCR Word Bounding Boxes when active
@@ -1276,218 +1368,52 @@ function drawDebugOverlay() {
   }
 }
 
-function getEventCoords(e) {
-  const canvasWrapper = document.getElementById('canvasWrapper');
-  if (!canvasWrapper) return { x: 0, y: 0 };
-  const rect = canvasWrapper.getBoundingClientRect();
-  const clientX = e.touches && e.touches.length > 0 ? e.touches[0].clientX : (e.changedTouches && e.changedTouches.length > 0 ? e.changedTouches[0].clientX : e.clientX);
-  const clientY = e.touches && e.touches.length > 0 ? e.touches[0].clientY : (e.changedTouches && e.changedTouches.length > 0 ? e.changedTouches[0].clientY : e.clientY);
-  return {
-    x: Math.max(0, Math.min(rect.width, clientX - rect.left)),
-    y: Math.max(0, Math.min(rect.height, clientY - rect.top))
-  };
-}
-
-// ─── Shared drag/crop logic (used by both mouse and touch) ─────────────
-function handleDragStart(e, canvasWrapper, cropBox) {
-  if (!currentRenderedViewport) return;
-  const coords = getEventCoords(e);
-  const pageNum = store.getState().currentPage;
-
-  const handleTarget = e.target.closest('.crop-handle');
-  if (handleTarget && (pageCropAreas[pageNum] || globalCropArea)) {
-    dragAction = 'resizeCrop';
-    activeHandle = handleTarget.dataset.handle;
-    initialCropState = { ...(pageCropAreas[pageNum] || globalCropArea) };
-    dragStartX = coords.x;
-    dragStartY = coords.y;
-    if (e.stopPropagation) e.stopPropagation();
-    return;
-  }
-
-  if (hoveredCutIdx !== -1) {
-    dragAction = 'moveCut';
-    dragCutIdx = hoveredCutIdx;
-    dragStartX = coords.x;
-    dragStartY = coords.y;
-    if (e.stopPropagation) e.stopPropagation();
-    return;
-  }
-
-  if (store.getState().isEditCutsMode) {
-    const vp = currentRenderedViewport;
-    const [pdfX] = vp.convertToPdfPoint(coords.x, coords.y);
-    if (!customColumnDividers[pageNum]) {
-      customColumnDividers[pageNum] = [...(getEffectiveCuts(pageNum) || streamColumnDividers)];
-    }
-    customColumnDividers[pageNum].push(pdfX);
-    if (globalColumnDividers) markPageOverride(pageNum);
-    runExtraction();
-    return;
-  }
-
-  dragAction = 'createCrop';
-  dragStartX = coords.x;
-  dragStartY = coords.y;
-  cropBox.style.left = `${dragStartX}px`;
-  cropBox.style.top = `${dragStartY}px`;
-  cropBox.style.width = '0px';
-  cropBox.style.height = '0px';
-  cropBox.style.display = 'block';
-}
-
-function handleDragMove(e, canvasWrapper) {
-  if (!currentRenderedViewport) return;
-  if (e.preventDefault) e.preventDefault(); // stop page scroll on touch
-  const coords = getEventCoords(e);
-  const vp = currentRenderedViewport;
-  const pageNum = store.getState().currentPage;
-  const s = store.getState();
-  const cropBox = document.getElementById('cropBox');
-
-  if (dragAction === 'none' && s.mode === 'stream' && streamColumnDividers.length > 0) {
-    let nearestIdx = -1;
-    let minDist = 8;
-    streamColumnDividers.forEach((x, idx) => {
-      const [px] = vp.convertToViewportPoint(x, 0);
-      const dist = Math.abs(px - coords.x);
-      if (dist < minDist) { minDist = dist; nearestIdx = idx; }
-    });
-    if (nearestIdx !== hoveredCutIdx) {
-      hoveredCutIdx = nearestIdx;
-      canvasWrapper.style.cursor = hoveredCutIdx !== -1 ? 'col-resize' : (s.isEditCutsMode ? 'crosshair' : 'default');
-      drawDebugOverlay();
-    }
-  }
-
-  if (dragAction === 'resizeCrop' && initialCropState) {
-    const [pdfX1, pdfY1] = vp.convertToPdfPoint(dragStartX, dragStartY);
-    const [pdfX2, pdfY2] = vp.convertToPdfPoint(coords.x, coords.y);
-    const dx = pdfX2 - pdfX1;
-    const dy = pdfY2 - pdfY1;
-
-    let { x1, y1, x2, y2 } = initialCropState;
-    if (activeHandle.includes('w')) x1 += dx;
-    if (activeHandle.includes('e')) x2 += dx;
-    if (activeHandle.includes('s')) y1 += dy;
-    if (activeHandle.includes('n')) y2 += dy;
-
-    pageCropAreas[pageNum] = {
-      x1: Math.min(x1, x2 - 10),
-      x2: Math.max(x2, x1 + 10),
-      y1: Math.min(y1, y2 - 10),
-      y2: Math.max(y2, y1 + 10)
+// Standalone viewport gesture controller (zero reducer dispatches during drag/tap)
+const viewportController = createViewportController({
+  getViewport: () => currentRenderedViewport,
+  getModeState: () => {
+    const s = store.getState();
+    return {
+      pageNum: s.currentPage,
+      mode: s.mode,
+      isEditCutsMode: s.isEditCutsMode,
     };
+  },
+  getCrop: (pageNum) => getEffectiveCrop(pageNum),
+  getCuts: (pageNum) => {
+    const effective = getEffectiveCuts(pageNum);
+    if (effective && effective.length > 0) return effective;
+    return store.getState().mode === 'stream' ? streamColumnDividers : [];
+  },
+  onPreview: (draftCrop, draftCuts, hoverIdx) => {
+    if (draftCrop) updateCropBoxVisual(draftCrop);
+    drawDebugOverlay(draftCuts, draftCrop, hoverIdx);
+  },
+  onCommitCrop: (pageNum, crop) => {
+    pageCropAreas[pageNum] = { ...crop };
     if (globalCropArea) markPageOverride(pageNum);
     updateCropBoxVisual();
     drawDebugOverlay();
-  } else if (dragAction === 'moveCut' && dragCutIdx !== -1) {
-    const [pdfX] = vp.convertToPdfPoint(coords.x, coords.y);
-    if (!customColumnDividers[pageNum]) {
-      customColumnDividers[pageNum] = [...(getEffectiveCuts(pageNum) || streamColumnDividers)];
-    }
-    customColumnDividers[pageNum][dragCutIdx] = pdfX;
+    runExtraction({ silentFast: true });
+  },
+  onCommitCuts: (pageNum, cuts, action) => {
+    customColumnDividers[pageNum] = [...cuts];
+    streamColumnDividers = [...cuts];
     if (globalColumnDividers) markPageOverride(pageNum);
+    if (action === 'remove') showToast('Cut line removed.');
+    if (store.getState().mode === 'lattice' && action === 'add') {
+      showToast('Cut saved. Switch to Stream mode to apply custom column cuts.');
+    }
     drawDebugOverlay();
-  } else if (dragAction === 'createCrop' && cropBox) {
-    const left = Math.min(dragStartX, coords.x);
-    const top = Math.min(dragStartY, coords.y);
-    const width = Math.abs(coords.x - dragStartX);
-    const height = Math.abs(coords.y - dragStartY);
-    cropBox.style.left = `${left}px`;
-    cropBox.style.top = `${top}px`;
-    cropBox.style.width = `${width}px`;
-    cropBox.style.height = `${height}px`;
-  }
-}
-
-function handleDragEnd(e) {
-  if (dragAction === 'none' || !currentRenderedViewport) return;
-  const coords = getEventCoords(e);
-  const pageNum = store.getState().currentPage;
-
-  if (dragAction === 'createCrop' && Math.abs(coords.x - dragStartX) > 20 && Math.abs(coords.y - dragStartY) > 20) {
-    const vp = currentRenderedViewport;
-    const [pdfX1, pdfY1] = vp.convertToPdfPoint(Math.min(dragStartX, coords.x), Math.max(dragStartY, coords.y));
-    const [pdfX2, pdfY2] = vp.convertToPdfPoint(Math.max(dragStartX, coords.x), Math.min(dragStartY, coords.y));
-
-    pageCropAreas[pageNum] = {
-      x1: Math.min(pdfX1, pdfX2),
-      x2: Math.max(pdfX1, pdfX2),
-      y1: Math.min(pdfY1, pdfY2),
-      y2: Math.max(pdfY1, pdfY2)
-    };
-    runExtraction();
-  } else if (dragAction === 'resizeCrop' || dragAction === 'moveCut') {
-    runExtraction();
-  }
-
-  dragAction = 'none';
-  activeHandle = null;
-  dragCutIdx = -1;
-}
-// ────────────────────────────────────────────────────────────────────────
+    runExtraction({ silentFast: true });
+  },
+});
 
 function setupDragListeners() {
   const canvasWrapper = document.getElementById('canvasWrapper');
   const cropBox = document.getElementById('cropBox');
   if (!canvasWrapper || !cropBox) return;
-
-  // ── Mouse events ──────────────────────────────────────────────────────
-  canvasWrapper.onmousedown = (e) => handleDragStart(e, canvasWrapper, cropBox);
-  window.onmousemove = (e) => handleDragMove(e, canvasWrapper);
-  window.onmouseup = (e) => handleDragEnd(e);
-
-  // ── Touch events (passive:false so we can call preventDefault to block scroll) ──
-  canvasWrapper.addEventListener('touchstart', (e) => {
-    // Only intercept single-finger touch; let pinch-zoom pass through
-    if (e.touches.length !== 1) return;
-    e.preventDefault();
-    handleDragStart(e, canvasWrapper, cropBox);
-  }, { passive: false });
-
-  // Attach touchmove/end to the wrapper itself (not window) so the gesture
-  // stays local to the canvas even if the finger slides outside.
-  canvasWrapper.addEventListener('touchmove', (e) => {
-    if (e.touches.length !== 1) return;
-    e.preventDefault();
-    handleDragMove(e, canvasWrapper);
-  }, { passive: false });
-
-  canvasWrapper.addEventListener('touchend', (e) => {
-    handleDragEnd(e);
-  }, { passive: true });
-
-  canvasWrapper.addEventListener('touchcancel', () => {
-    dragAction = 'none';
-    activeHandle = null;
-    dragCutIdx = -1;
-  }, { passive: true });
-
-  canvasWrapper.oncontextmenu = (e) => {
-    if (hoveredCutIdx !== -1) {
-      e.preventDefault();
-      const pageNum = store.getState().currentPage;
-      if (!customColumnDividers[pageNum]) customColumnDividers[pageNum] = [...(getEffectiveCuts(pageNum) || streamColumnDividers)];
-      customColumnDividers[pageNum].splice(hoveredCutIdx, 1);
-      if (globalColumnDividers) markPageOverride(pageNum);
-      hoveredCutIdx = -1;
-      showToast('Cut line removed.');
-      runExtraction();
-    }
-  };
-
-  canvasWrapper.ondblclick = () => {
-    if (hoveredCutIdx !== -1) {
-      const pageNum = store.getState().currentPage;
-      if (!customColumnDividers[pageNum]) customColumnDividers[pageNum] = [...(getEffectiveCuts(pageNum) || streamColumnDividers)];
-      customColumnDividers[pageNum].splice(hoveredCutIdx, 1);
-      if (globalColumnDividers) markPageOverride(pageNum);
-      hoveredCutIdx = -1;
-      showToast('Cut line removed.');
-      runExtraction();
-    }
-  };
+  viewportController.bind(canvasWrapper, cropBox);
 }
 
 // --- OCR Preprocessing Pipeline ---
