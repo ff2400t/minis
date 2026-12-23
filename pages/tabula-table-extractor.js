@@ -3773,12 +3773,12 @@ const ExtractedTablePanel = (state, dispatch) => {
 
 const InfoModal = (dispatch) => html`
   <div class="modal-backdrop" @click=${(e) => { if (e.target.classList.contains("modal-backdrop")) dispatch({ type: "CLOSE_MODAL" }); }}>
-    <div class="adw-modal">
+    <div class="adw-modal" style="max-width: 700px;">
       <div class="modal-header">
         <h3>📊 About Tabula Table Extractor</h3>
         <button class="btn btn-flat btn-sm" @click=${() => dispatch({ type: "CLOSE_MODAL" })}>✕</button>
       </div>
-      <div class="modal-body">
+      <div class="modal-body" style="font-size: 0.85rem;">
         <p class="text-sm" style="color: var(--text-muted);">
           Client-side PDF table extraction engine for converting bordered, borderless, and scanned tables into Excel or CSV.
         </p>
@@ -3790,6 +3790,59 @@ const InfoModal = (dispatch) => html`
           ${lwRow("🔍 Built-in Tesseract OCR", "Extracts data from scanned or rasterized image PDFs with image preprocessing.")}
           ${lwRow("✂️ Interactive ROI & Cuts", "Drag to select a region of interest. In Stream mode, use Cuts to add, move, or delete column dividers.")}
           ${lwRow("💾 Direct Excel & CSV Export", "Export instantly to .xlsx via SheetJS, copy as JSON/TSV/CSV, or download raw files.")}
+        `))}
+
+        ${lwGroup("⌨️ Keyboard Shortcuts (PC)", lwCard(html`
+          <div class="p-4 grid grid-cols-2 gap-3">
+            <div>
+              <strong class="block text-xs mb-1" style="color: var(--text-muted);">Cuts Mode</strong>
+              <span class="block text-xs">Click ✂️ Cuts button to enter cut-editing mode</span>
+            </div>
+            <div>
+              <strong class="block text-xs mb-1" style="color: var(--text-muted);">Alt + Click</strong>
+              <span class="block text-xs">Add a column cut without entering cuts mode</span>
+            </div>
+            <div>
+              <strong class="block text-xs mb-1" style="color: var(--text-muted);">Alt + Drag on cut</strong>
+              <span class="block text-xs">Move an existing column divider</span>
+            </div>
+            <div>
+              <strong class="block text-xs mb-1" style="color: var(--text-muted);">Alt + Double-click</strong>
+              <span class="block text-xs">Remove a column cut</span>
+            </div>
+            <div>
+              <strong class="block text-xs mb-1" style="color: var(--text-muted);">Alt + Right-click</strong>
+              <span class="block text-xs">Remove a column cut (context menu)</span>
+            </div>
+            <div>
+              <strong class="block text-xs mb-1" style="color: var(--text-muted);">Shift / Ctrl</strong>
+              <span class="block text-xs">Also work as Alt for cut shortcuts</span>
+            </div>
+          </div>
+        `))}
+
+        ${lwGroup("👆 Touchscreen Gestures", lwCard(html`
+          <div class="p-4 grid grid-cols-2 gap-3">
+            <div>
+              <strong class="block text-xs mb-1" style="color: var(--text-muted);">Long press on table</strong>
+              <span class="block text-xs">Add a column cut at that position (~600ms hold)</span>
+            </div>
+            <div>
+              <strong class="block text-xs mb-1" style="color: var(--text-muted);">Double-tap on cut</strong>
+              <span class="block text-xs">Remove an existing column cut</span>
+            </div>
+            <div>
+              <strong class="block text-xs mb-1" style="color: var(--text-muted);">Drag on cut divider</strong>
+              <span class="block text-xs">Move the column divider left/right</span>
+            </div>
+            <div>
+              <strong class="block text-xs mb-1" style="color: var(--text-muted);">✂️ Cuts button</strong>
+              <span class="block text-xs">Enter/exit cut-editing mode for precise control</span>
+            </div>
+          </div>
+          <p class="text-xs mt-2" style="color: var(--text-muted);">
+            On touchscreens, hold your finger on the table area to add a cut, or double-tap an existing cut divider to remove it.
+          </p>
         `))}
       </div>
       <div class="modal-footer">

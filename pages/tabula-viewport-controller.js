@@ -13,8 +13,29 @@
 
 const boundElements = new WeakSet();
 
+// Modifier key state (tracked globally so cut shortcuts work without entering cuts mode)
+let modifierKeys = { alt: false, shift: false, ctrl: false };
+
+// Touch long-press timers
+let touchLongPressTimer = null;
+let touchStartCoords = { x: 0, y: 0 };
+const TOUCH_LONG_PRESS_MS = 600;
+const TOUCH_MOVE_THRESHOLD = 15;
+
+// Track modifier keys globally
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Alt') modifierKeys.alt = true;
+  if (e.key === 'Shift') modifierKeys.shift = true;
+  if (e.key === 'Control') modifierKeys.ctrl = true;
+});
+window.addEventListener('keyup', (e) => {
+  if (e.key === 'Alt') modifierKeys.alt = false;
+  if (e.key === 'Shift') modifierKeys.shift = false;
+  if (e.key === 'Control') modifierKeys.ctrl = false;
+});
+
 /**
- * Create a standalone viewport interaction controller.
+ * Create a standalone viewport interaction controller
  *
  * @param {object} callbacks
  * @param {() => any} callbacks.getViewport
@@ -116,13 +137,18 @@ export function createViewportController(callbacks) {
       return;
     }
 
+    // Modifier key check: Alt enables cut operations without entering cuts mode
+    const modifierCut = modifierKeys.alt || modifierKeys.shift || modifierKeys.ctrl;
+
     // 2. Hit-test existing vertical cut divider (wider radius for touch)
     const hitRadius = coords.isTouch ? 18 : 8;
     const hitIdx = (mode === 'stream' || cuts.length > 0)
       ? findNearestCut(cuts, vp, coords.x, hitRadius)
       : -1;
 
-    if (hitIdx !== -1 && (isEditCutsMode || hoveredCutIdx !== -1)) {
+    const canEditCuts = isEditCutsMode || modifierCut;
+
+    if (hitIdx !== -1 && (canEditCuts || hoveredCutIdx !== -1)) {
       hoveredCutIdx = hitIdx;
       dragAction = 'moveCut';
       dragCutIdx = hitIdx;
@@ -134,8 +160,8 @@ export function createViewportController(callbacks) {
       return;
     }
 
-    // 3. Optimistic cut addition (draw immediately before extraction runs!)
-    if (isEditCutsMode) {
+    // 3. Optimistic cut addition (Alt+click to add without entering cuts mode)
+    if (canEditCuts) {
       const [pdfX] = vp.convertToPdfPoint(coords.x, coords.y);
       const nextCuts = [...cuts, pdfX];
       hoveredCutIdx = nextCuts.length - 1;
@@ -284,21 +310,85 @@ export function createViewportController(callbacks) {
     const onMouseMove = (e) => handleDragMove(e, wrapper, currentCropBox);
     const onMouseUp = (e) => handleDragEnd(e, wrapper);
 
+    const onContextMenu = (e) => {
+      if (modifierKeys.alt) {
+        e.preventDefault();
+        removeHoveredCut(e);
+      }
+    };
+    const onDblClick = (e) => {
+      if (modifierKeys.alt) {
+        e.preventDefault();
+        removeHoveredCut(e);
+      }
+    };
+
+    // Touch long-press for adding cuts (touchscreen alternative to Alt+click)
     const onTouchStart = (e) => {
       if (e.touches.length !== 1) return;
-      e.preventDefault();
+      const touch = e.touches[0];
+      touchStartCoords = { x: touch.clientX, y: touch.clientY };
+      touchLongPressTimer = setTimeout(() => {
+        // Long press: add a cut at this position
+        const rect = wrapper.getBoundingClientRect();
+        const cx = touch.clientX - rect.left;
+        const cy = touch.clientY - rect.top;
+        const vp = callbacks.getViewport();
+        if (!vp) return;
+        const { pageNum, mode, isEditCutsMode } = callbacks.getModeState();
+        const cuts = callbacks.getCuts(pageNum) || [];
+        if (mode !== 'stream' && cuts.length === 0) return;
+        const [pdfX] = vp.convertToPdfPoint(cx, cy);
+        const nextCuts = [...cuts, pdfX];
+        hoveredCutIdx = nextCuts.length - 1;
+        callbacks.onPreview(null, nextCuts, hoveredCutIdx);
+        callbacks.onCommitCuts(pageNum, nextCuts, 'add');
+      }, TOUCH_LONG_PRESS_MS);
       handleDragStart(e, wrapper, currentCropBox);
     };
     const onTouchMove = (e) => {
       if (e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      const dx = Math.abs(touch.clientX - touchStartCoords.x);
+      const dy = Math.abs(touch.clientY - touchStartCoords.y);
+      // Cancel long-press if finger moves too much
+      if (dx > TOUCH_MOVE_THRESHOLD || dy > TOUCH_MOVE_THRESHOLD) {
+        clearTimeout(touchLongPressTimer);
+        touchLongPressTimer = null;
+      }
       e.preventDefault();
       handleDragMove(e, wrapper, currentCropBox);
     };
-    const onTouchEnd = (e) => handleDragEnd(e, wrapper);
-    const onTouchCancel = () => resetGesture();
+    const onTouchEnd = (e) => {
+      clearTimeout(touchLongPressTimer);
+      touchLongPressTimer = null;
+      // Double-tap on a cut to remove it (touchscreen alternative to Alt+double-click)
+      if (e.changedTouches && e.changedTouches.length > 0) {
+        const touch = e.changedTouches[0];
+        const rect = wrapper.getBoundingClientRect();
+        const cx = touch.clientX - rect.left;
+        const cy = touch.clientY - rect.top;
+        const vp = callbacks.getViewport();
+        if (vp && hoveredCutIdx !== -1) {
+          const { pageNum: tpPageNum } = callbacks.getModeState();
+          const cuts = callbacks.getCuts(tpPageNum) || [];
+          const [px] = vp.convertToViewportPoint(cuts[hoveredCutIdx], 0);
+          if (Math.abs(px - cx) < 20) {
+            // Double-tap on hovered cut → remove it
+            removeHoveredCut(e);
+            return;
+          }
+        }
+      }
+      handleDragEnd(e, wrapper);
+    };
+    const onTouchCancel = () => {
+      clearTimeout(touchLongPressTimer);
+      touchLongPressTimer = null;
+      resetGesture();
+    };
 
-    const onContextMenu = (e) => removeHoveredCut(e);
-    const onDblClick = (e) => removeHoveredCut(e);
+    let pageNumForTouch = 0;
 
     wrapper.addEventListener('mousedown', onMouseDown);
     window.addEventListener('mousemove', onMouseMove);
