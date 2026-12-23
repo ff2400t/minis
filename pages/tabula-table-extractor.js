@@ -54,6 +54,14 @@ const DEFAULT_ADVANCED = {
   pruneEmptyCols: true,   // Automatically prune columns containing only whitespace
   pruneEmptyRows: true,   // Automatically prune rows containing only whitespace
 
+  // Header Recognition Settings
+  detectHeader: true,              // Auto-detect header row
+  headerMatchPattern: '',          // Regex to match header row text (empty = auto)
+  headerRowIndex: 'auto',          // 'auto' or 0-based row index
+  ignorePageHeading: true,         // Ignore centered page title/heading rows
+  headingMinCols: 1,               // Min columns for a row to be considered data
+  headingMaxCols: 2,               // Max columns for a row to be considered a page heading
+
   // OCR Advanced Settings
   ocrPreprocess: 'otsu',          // 'otsu' | 'adaptive' | 'contrast' | 'none'
   ocrUpscale: 2,                  // 1 | 2 | 3
@@ -462,6 +470,186 @@ function preprocessMultiSpaceTextNodes(items) {
   return result;
 }
 
+/**
+ * Detect header row in a matrix and promote it to be the first row (header).
+ * Also removes page heading rows (centered titles) if configured.
+ * @param {string[][]} matrix
+ * @param {Object} adv - Advanced settings
+ * @returns {string[][]}
+ */
+function detectAndPromoteHeader(matrix, adv) {
+  if (!matrix || matrix.length === 0) return matrix;
+
+  const numCols = matrix[0] ? matrix[0].length : 0;
+  if (numCols === 0) return matrix;
+
+  // First, remove page heading rows if enabled
+  let workingMatrix = matrix;
+  if (adv.ignorePageHeading !== false) {
+    workingMatrix = removePageHeadings(workingMatrix, adv);
+  }
+
+  // Then detect and promote header row
+  const headerInfo = findHeaderRow(workingMatrix, adv);
+  if (headerInfo && headerInfo.index > 0) {
+    // Move header row to top
+    const headerRow = workingMatrix[headerInfo.index];
+    const newMatrix = [headerRow];
+    for (let i = 0; i < workingMatrix.length; i++) {
+      if (i !== headerInfo.index) newMatrix.push(workingMatrix[i]);
+    }
+    return newMatrix;
+  }
+
+  return workingMatrix;
+}
+
+/**
+ * Remove page heading rows (centered titles, single/dual column rows that span the width).
+ * @param {string[][]} matrix
+ * @param {Object} adv
+ * @returns {string[][]}
+ */
+function removePageHeadings(matrix, adv) {
+  if (!matrix || matrix.length <= 1) return matrix;
+
+  const numCols = matrix[0] ? matrix[0].length : 0;
+  const minCols = Math.max(1, adv.headingMinCols ?? 1);
+  const maxCols = Math.max(minCols, adv.headingMaxCols ?? 2);
+
+  // Check first few rows for page heading characteristics
+  const checkRows = Math.min(5, matrix.length);
+  const filtered = [];
+
+  for (let i = 0; i < matrix.length; i++) {
+    const row = matrix[i];
+    const nonEmptyCells = row.filter(cell => (cell || '').trim().length > 0);
+    const nonEmptyCount = nonEmptyCells.length;
+
+    // If this is one of the first rows and has very few non-empty cells,
+    // it might be a page heading
+    if (i < checkRows && nonEmptyCount >= minCols && nonEmptyCount <= maxCols) {
+      // Check if text looks like a title (longer text, mixed case, no numbers-dominated)
+      const fullText = nonEmptyCells.join(' ').trim();
+      if (fullText.length > 10 && fullText.length < 200) {
+        const hasNumbers = /\d/.test(fullText);
+        const hasLower = /[a-z]/.test(fullText);
+        const hasUpper = /[A-Z]/.test(fullText);
+        const wordCount = fullText.split(/\s+/).length;
+        
+        // Likely a heading: multiple words, mixed case, not mostly numbers
+        if (wordCount >= 2 && wordCount <= 15 && hasLower && hasUpper && !hasNumbers) {
+          console.log('[Tabula] Removed page heading row:', fullText.slice(0, 80));
+          continue; // Skip this row
+        }
+      }
+    }
+    filtered.push(row);
+  }
+
+  return filtered;
+}
+
+/**
+ * Find the header row index in the matrix.
+ * @param {string[][]} matrix
+ * @param {Object} adv
+ * @returns {{index: number, confidence: number} | null}
+ */
+function findHeaderRow(matrix, adv) {
+  if (!matrix || matrix.length === 0) return null;
+
+  const numCols = matrix[0] ? matrix[0].length : 0;
+  if (numCols === 0) return null;
+
+  // If user specified explicit header row index
+  if (typeof adv.headerRowIndex === 'number' && Number.isInteger(adv.headerRowIndex)) {
+    if (adv.headerRowIndex >= 0 && adv.headerRowIndex < matrix.length) {
+      return { index: adv.headerRowIndex, confidence: 100 };
+    }
+  }
+
+  // If user provided a regex pattern to match header
+  let customHeaderRx = null;
+  if (adv.headerMatchPattern && typeof adv.headerMatchPattern === 'string' && adv.headerMatchPattern.trim().length > 0) {
+    try {
+      customHeaderRx = new RegExp(adv.headerMatchPattern.trim(), 'i');
+    } catch (e) {
+      console.warn('[Tabula] Invalid headerMatchPattern regex:', adv.headerMatchPattern);
+    }
+  }
+
+  // Score each row for header-likeness
+  let bestIndex = 0;
+  let bestScore = -1;
+
+  for (let i = 0; i < Math.min(matrix.length, 10); i++) { // Check first 10 rows
+    const row = matrix[i];
+    if (!row) continue;
+    
+    const cells = row.map(cell => (cell || '').trim());
+    const nonEmptyCells = cells.filter(c => c.length > 0);
+    const nonEmptyCount = nonEmptyCells.length;
+    
+    // Skip rows with too few non-empty cells (likely not headers)
+    if (nonEmptyCount < Math.max(2, Math.floor(numCols * 0.3))) continue;
+    
+    let score = 0;
+    
+    // 1. Custom regex match (highest priority)
+    if (customHeaderRx) {
+      const matches = nonEmptyCells.filter(c => customHeaderRx.test(c)).length;
+      if (matches > 0) {
+        score += matches * 50;
+      }
+    }
+    
+    // 2. Header-like keywords (common column header words)
+    const headerKeywords = [
+      'id', 'name', 'date', 'amount', 'total', 'qty', 'quantity', 'rate', 'price',
+      'description', 'particulars', 'account', 'debit', 'credit', 'balance',
+      'invoice', 'bill', 'receipt', 'transaction', 'reference', 'ref', 'no',
+      'code', 'item', 'product', 'service', 'unit', 'tax', 'gst', 'tds',
+      'challan', 'cin', 'pan', 'tan', 'gstin', 'hsn', 'sac'
+    ];
+    const keywordMatches = nonEmptyCells.filter(c => 
+      headerKeywords.some(kw => c.toLowerCase().includes(kw))
+    ).length;
+    score += keywordMatches * 15;
+    
+    // 3. Row has good column coverage (most columns filled)
+    const coverage = nonEmptyCount / numCols;
+    score += coverage * 20;
+    
+    // 4. Cells are relatively short (typical for headers)
+    const avgCellLen = nonEmptyCells.reduce((sum, c) => sum + c.length, 0) / nonEmptyCount;
+    if (avgCellLen > 0 && avgCellLen < 25) score += 10;
+    
+    // 5. Prefer earlier rows
+    score += (10 - i) * 2;
+    
+    // 6. Penalize rows that look like data (numbers, dates, monetary values)
+    const monetaryRx = /^\s*[-+₹$€£]?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2,4})?\s*(?:Dr\.?|Cr\.?)?\s*$/;
+    const dateRx = /^\s*\d{1,2}[-/]\d{1,2}[-/]\d{2,4}\s*$/;
+    const dataLikeCells = nonEmptyCells.filter(c => 
+      monetaryRx.test(c) || dateRx.test(c)
+    ).length;
+    score -= dataLikeCells * 25;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestIndex = i;
+    }
+  }
+
+  // Only return if we have reasonable confidence
+  if (bestScore > 10) {
+    return { index: bestIndex, confidence: Math.min(100, bestScore) };
+  }
+
+  return null;
+}
+
 function parseTabulaStream(items, yTolerance = 6, area = null, userDividers = null, rowBands = null) {
   if (!items || items.length === 0) return { matrix: [], dividers: [], rowBands: [] };
 
@@ -586,6 +774,11 @@ function parseTabulaStream(items, yTolerance = 6, area = null, userDividers = nu
       anchorCol: adv.rowAnchorCol,
       narrationCol: adv.narrationCol,
     });
+  }
+
+  // Header recognition: detect and promote header row
+  if (adv.detectHeader !== false && finalMatrix.length > 0) {
+    finalMatrix = detectAndPromoteHeader(finalMatrix, adv);
   }
 
   return { matrix: finalMatrix, dividers, colBounds, rowBands: rowBands || [] };
@@ -1101,14 +1294,14 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
       const res = await parseTabulaLattice(page, items, pageCrop, cachePageNum);
       lastLatticeResult = res;
       if (res.error || !res.matrix || res.matrix.length === 0) {
-        if (scope === 'file') {
-          const rowBands = detectRowBands ? await detectPageRowBands(page, pageCrop, cachePageNum) : [];
-          lastStreamRowBands = rowBands;
-          const streamRes = parseTabulaStream(items, yTolerance, pageCrop, userCuts, rowBands);
-          pMatrix = streamRes.matrix || [];
-          if (pMatrix.length > 0) streamFallbackCount++;
-        } else {
-          pMatrix = [];
+        // Lattice failed - try Stream mode as fallback
+        const rowBands = detectRowBands ? await detectPageRowBands(page, pageCrop, cachePageNum) : [];
+        lastStreamRowBands = rowBands;
+        const streamRes = parseTabulaStream(items, yTolerance, pageCrop, userCuts, rowBands);
+        pMatrix = streamRes.matrix || [];
+        if (pMatrix.length > 0) {
+          streamFallbackCount++;
+          lastStreamDividers = streamRes.dividers || [];
         }
       } else {
         pMatrix = res.matrix || [];
@@ -1187,11 +1380,26 @@ async function runExtraction({ silentFast = false } = {}) {
       loadingTimer = null;
     }
 
-    // Discard stale extraction results superseded by a newer gesture/commit
+        // Discard stale extraction results superseded by a newer gesture/commit
     if (seq !== extractionSeq) return;
 
-    if (s.scope === 'file' && result.streamFallbackCount > 0 && s.mode === 'lattice') {
-      showToast(`${result.streamFallbackCount} page(s) lacked ruling lines and automatically fell back to Stream extraction.`, 'info');
+    // Auto-switch to Stream mode if Lattice failed and Stream fallback succeeded
+    const latticeFailed = result.lastLatticeResult?.error || !result.lastLatticeResult?.matrix || result.lastLatticeResult?.matrix.length === 0;
+    const streamSucceeded = result.streamFallbackCount > 0 && result.matrix && result.matrix.length > 0;
+
+    if (latticeFailed && streamSucceeded && s.mode === 'lattice') {
+      // Auto-switch mode to Stream since it worked better
+      store.dispatch({ type: 'SET_MODE', payload: 'stream' });
+      if (s.autoMode) {
+        showToast('No grid lines detected — automatically switched to Stream mode (whitespace extraction).', 'info');
+      } else {
+        showToast('Lattice mode found no table — fell back to Stream mode. ' + result.streamFallbackCount + ' page(s) extracted.', 'info');
+      }
+      // Update stream dividers from fallback result
+      streamColumnDividers = result.lastStreamDividers || [];
+      streamRowBands = result.lastStreamRowBands || [];
+    } else if (s.scope === 'file' && result.streamFallbackCount > 0 && s.mode === 'lattice') {
+      showToast(result.streamFallbackCount + ' page(s) lacked ruling lines and automatically fell back to Stream extraction.', 'info');
     }
 
     if (s.scope === 'page') {
@@ -1199,8 +1407,8 @@ async function runExtraction({ silentFast = false } = {}) {
       streamRowBands = result.lastStreamRowBands;
       if (s.mode === 'stream') {
         streamColumnDividers = result.lastStreamDividers;
-      } else if (result.lastLatticeResult?.error) {
-        showToast(`${result.lastLatticeResult.error} Switch to Stream mode for whitespace-based extraction.`, 'error');
+      } else if (result.lastLatticeResult?.error && !streamSucceeded) {
+        showToast(result.lastLatticeResult.error + ' Switch to Stream mode for whitespace-based extraction.', 'error');
       }
     }
 
@@ -3557,6 +3765,14 @@ const AdvancedSettingsModal = (state, dispatch) => {
     const pruneEmptyCols = document.getElementById("advPruneEmptyCols").checked;
     const pruneEmptyRows = document.getElementById("advPruneEmptyRows").checked;
 
+    const detectHeader = document.getElementById("advDetectHeader").checked;
+    const ignorePageHeading = document.getElementById("advIgnorePageHeading").checked;
+    const headerMatchPattern = (document.getElementById("advHeaderMatchPattern").value || "").trim();
+    const headerRowIndexRaw = (document.getElementById("advHeaderRowIndex").value || "auto").trim();
+    const headerRowIndex = headerRowIndexRaw === "auto" ? "auto" : (parseInt(headerRowIndexRaw, 10) || 0);
+    const headingMinCols = parseInt(document.getElementById("advHeadingMinCols").value, 10) || 1;
+    const headingMaxCols = parseInt(document.getElementById("advHeadingMaxCols").value, 10) || 2;
+
     const ocrPreprocess = document.getElementById("advOcrPreprocess").value;
     const ocrUpscale = parseInt(document.getElementById("advOcrUpscale").value, 10) || 2;
     const ocrPsm = document.getElementById("advOcrPsm").value;
@@ -3596,7 +3812,13 @@ const AdvancedSettingsModal = (state, dispatch) => {
         ocrShowBoxes,
         ocrDenoise,
         ocrInvert,
-      },
+
+        detectHeader,
+        ignorePageHeading,
+        headerMatchPattern,
+        headerRowIndex,
+        headingMinCols,
+        headingMaxCols,      },
     });
     dispatch({ type: "CLOSE_MODAL" });
     showToast("Applied advanced settings! Re-extracting table...");
@@ -3662,6 +3884,35 @@ const AdvancedSettingsModal = (state, dispatch) => {
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Narration Col Index (0-based or auto)</label>
                 <input id="advNarrationCol" type="text" .value=${adv.narrationCol ?? "auto"} placeholder="auto" class="w-full" />
+              </div>
+            </div>
+          `))}
+
+          ${lwGroup("📋 Header Recognition", lwCard(html`
+            <div class="p-4 grid grid-cols-2 gap-3">
+              <div class="col-span-2 flex items-center justify-between pt-1">
+                <label class="text-xs" style="color: var(--text-muted);">Auto-Detect Header Row</label>
+                <input id="advDetectHeader" type="checkbox" class="nd-switch" .checked=${adv.detectHeader !== false} />
+              </div>
+              <div class="col-span-2 flex items-center justify-between pt-1">
+                <label class="text-xs" style="color: var(--text-muted);">Ignore Page Heading/Title Rows</label>
+                <input id="advIgnorePageHeading" type="checkbox" class="nd-switch" .checked=${adv.ignorePageHeading !== false} />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Header Match Regex (optional)</label>
+                <input id="advHeaderMatchPattern" type="text" .value=${adv.headerMatchPattern || ""} placeholder="e.g. (Particulars|Date|Amount|Description)" class="w-full font-mono text-xs" />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Header Row Index (0-based or auto)</label>
+                <input id="advHeaderRowIndex" type="text" .value=${adv.headerRowIndex ?? "auto"} placeholder="auto" class="w-full" />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Cols for Heading Row</label>
+                <input id="advHeadingMinCols" type="number" min="1" max="5" .value=${adv.headingMinCols ?? 1} class="w-full" />
+              </div>
+              <div>
+                <label class="block text-xs mb-1" style="color: var(--text-muted);">Max Cols for Heading Row</label>
+                <input id="advHeadingMaxCols" type="number" min="1" max="5" .value=${adv.headingMaxCols ?? 2} class="w-full" />
               </div>
             </div>
           `))}
