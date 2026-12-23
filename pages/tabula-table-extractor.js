@@ -101,6 +101,7 @@ const initialState = {
 
   // Extraction Data
   tableData: [],
+  colTypes: [],
   visibleRowsLimit: 50,
   isEditCutsMode: false,
   ocrActive: false,
@@ -190,7 +191,7 @@ function appReducer(state, action) {
     }
 
     case 'SET_TABLE_DATA':
-      return { ...state, tableData: action.payload, visibleRowsLimit: 50 };
+      return { ...state, tableData: action.payload.matrix || action.payload, colTypes: action.payload.colTypes || [], visibleRowsLimit: 50 };
 
     case 'SET_VISIBLE_ROWS':
       return { ...state, visibleRowsLimit: action.payload };
@@ -1235,6 +1236,148 @@ async function renderPage(pageNum) {
 }
 
 /**
+ * Infer column types from a matrix for better Excel formatting.
+ * @param {string[][]} matrix
+ * @returns {string[]} Array of type strings: 'date', 'currency', 'number', 'integer', 'text'
+ */
+function inferColumnTypes(matrix) {
+  if (!matrix || matrix.length === 0) return [];
+  const numCols = matrix[0] ? matrix[0].length : 0;
+  if (numCols === 0) return [];
+
+  const types = [];
+  const sampleRows = matrix.slice(1, Math.min(20, matrix.length)); // Skip header, sample up to 20 rows
+  
+  for (let c = 0; c < numCols; c++) {
+    const values = sampleRows.map(r => (r[c] || '').trim()).filter(v => v.length > 0);
+    if (values.length === 0) { types.push('text'); continue; }
+
+    let dateCount = 0, currencyCount = 0, intCount = 0, floatCount = 0;
+    
+    for (const v of values) {
+      // Date patterns
+      if (/^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(v) ||
+          /^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(v) ||
+          /^\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4}$/.test(v)) {
+        dateCount++;
+      }
+      // Currency patterns
+      else if (/^[-+₹$€£]?\s*\d{1,3}(?:,\d{3})*(?:\.\d{2,4})?\s*(?:Dr\.?|Cr\.?)?$/.test(v) ||
+               /^[₹$€£]\s*\d{1,3}(?:,\d{3})*(?:\.\d{1,4})?$/.test(v)) {
+        currencyCount++;
+      }
+      // Integer
+      else if (/^[-+]?\d+$/.test(v.replace(/,/g, ''))) {
+        intCount++;
+      }
+      // Float
+      else if (/^[-+]?\d*\.\d+$/.test(v.replace(/,/g, ''))) {
+        floatCount++;
+      }
+    }
+    
+    const total = values.length;
+    if (dateCount / total > 0.6) types.push('date');
+    else if (currencyCount / total > 0.6) types.push('currency');
+    else if ((intCount + floatCount) / total > 0.6) {
+      types.push(floatCount > intCount ? 'number' : 'integer');
+    }
+    else types.push('text');
+  }
+  return types;
+}
+
+/**
+ * Fuzzy match two header rows for cross-page consistency.
+ * @param {string[]} header1
+ * @param {string[]} header2
+ * @returns {boolean}
+ */
+function headersMatch(header1, header2) {
+  if (!header1 || !header2) return false;
+  if (header1.length !== header2.length) return false;
+
+  let matches = 0;
+  for (let i = 0; i < header1.length; i++) {
+    const h1 = (header1[i] || '').trim().toLowerCase();
+    const h2 = (header2[i] || '').trim().toLowerCase();
+    if (h1 === h2 && h1.length > 0) matches++;
+    // Allow minor variations (extra spaces, punctuation)
+    else if (h1.replace(/[^a-z0-9]/g, '') === h2.replace(/[^a-z0-9]/g, '') && h1.length > 0) matches++;
+  }
+  return matches >= Math.max(2, Math.floor(header1.length * 0.6));
+}
+
+/**
+ * Detect merged cells in Lattice mode by analyzing ruling line gaps.
+ * @param {Object} latticeResult - Result from parseTabulaLattice
+ * @param {number[][]} matrix - The extracted matrix
+ * @returns {Object} { colSpans: Map<row,col->span>, rowSpans: Map<row,col->span> }
+ */
+function detectMergedCells(latticeResult, matrix) {
+  if (!latticeResult || !latticeResult.xClusters || !latticeResult.yClusters) {
+    return { colSpans: new Map(), rowSpans: new Map() };
+  }
+
+  const colSpans = new Map(); // key: "r,c" -> span count
+  const rowSpans = new Map();
+  const xClusters = latticeResult.xClusters;
+  const yClusters = latticeResult.yClusters;
+  const numRows = matrix.length;
+  const numCols = matrix[0] ? matrix[0].length : 0;
+
+  // Check for horizontal merges (colspan) - empty cells between vertical lines
+  for (let r = 0; r < numRows; r++) {
+    for (let c = 0; c < numCols - 1; c++) {
+      const cell = (matrix[r][c] || '').trim();
+      const nextCell = (matrix[r][c + 1] || '').trim();
+      
+      // If current cell has content and next is empty, might be merged
+      if (cell.length > 0 && nextCell.length === 0) {
+        // Check if there's actually a vertical line between them
+        const xMid = (xClusters[c] + xClusters[c + 1]) / 2;
+        const hasVLine = latticeResult.lines?.some(l =>
+          l.dir === 'v' && Math.abs(l.x1 - xMid) < 5
+        );
+        if (!hasVLine) {
+          // Look ahead to find span
+          let span = 1;
+          for (let cc = c + 1; cc < numCols; cc++) {
+            if ((matrix[r][cc] || '').trim().length === 0) span++;
+            else break;
+          }
+          if (span > 1) colSpans.set(`${r},${c}`, span);
+        }
+      }
+    }
+  }
+
+  // Check for vertical merges (rowspan) - empty cells between horizontal lines
+  for (let c = 0; c < numCols; c++) {
+    for (let r = 0; r < numRows - 1; r++) {
+      const cell = (matrix[r][c] || '').trim();
+      const nextCell = (matrix[r + 1][c] || '').trim();
+      if (cell.length > 0 && nextCell.length === 0) {
+        const yMid = (yClusters[r] + yClusters[r + 1]) / 2;
+        const hasHLine = latticeResult.lines?.some(l =>
+          l.dir === 'h' && Math.abs(l.y1 - yMid) < 5
+        );
+        if (!hasHLine) {
+          let span = 1;
+          for (let rr = r + 1; rr < numRows; rr++) {
+            if ((matrix[rr][c] || '').trim().length === 0) span++;
+            else break;
+          }
+          if (span > 1) rowSpans.set(`${r},${c}`, span);
+        }
+      }
+    }
+  }
+
+  return { colSpans, rowSpans };
+}
+
+/**
  * Shared extraction engine for both interactive single-doc viewport and sequential batch runs.
  */
 async function extractTableFromPdfDoc(pdfDoc, opts) {
@@ -1257,6 +1400,8 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
   let lastStreamDividers = [];
   let lastStreamRowBands = [];
   let lastLatticeResult = null;
+  let combinedColTypes = [];
+  let colTypesInferred = false;
 
   const pageIndices = scope === 'file'
     ? Array.from({ length: pdfDoc.numPages }, (_, i) => i + 1)
@@ -1316,8 +1461,17 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
 
     if (pMatrix.length) {
       if (pruneEmptyCols) pMatrix = pruneEmptyColumns(pMatrix);
+
+      // Infer column types for this page
+      const pageColTypes = inferColumnTypes(pMatrix);
+      if (!colTypesInferred && pageColTypes.length > 0) {
+        colTypesInferred = true;
+        combinedColTypes = pageColTypes;
+      }
+
       if (combinedMatrix.length > 0 && pMatrix.length > 1) {
-        if (JSON.stringify(pMatrix[0]) === JSON.stringify(combinedMatrix[0])) {
+        // Cross-page header consistency: fuzzy match headers
+        if (headersMatch(combinedMatrix[0], pMatrix[0])) {
           pMatrix = pMatrix.slice(1);
         }
       }
@@ -1331,6 +1485,7 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
     lastStreamDividers,
     lastStreamRowBands,
     lastLatticeResult,
+    colTypes: combinedColTypes,
   };
 }
 
@@ -1412,7 +1567,7 @@ async function runExtraction({ silentFast = false } = {}) {
       }
     }
 
-    store.dispatch({ type: 'SET_TABLE_DATA', payload: result.matrix });
+    store.dispatch({ type: 'SET_TABLE_DATA', payload: { matrix: result.matrix, colTypes: result.colTypes } });
     if (s.activeBatchId) {
       store.dispatch({
         type: 'UPDATE_BATCH_FILE',
@@ -1951,11 +2106,47 @@ function exportCsv(data, download = false, filename = 'table.csv') {
 }
 
 function exportXlsx(data, filename = 'table.xlsx') {
-  if (!exportSheetsToXlsx(data, filename, { defaultSheetName: 'Extracted Table' })) {
+  if (typeof XLSX === 'undefined') {
     showToast('SheetJS Excel library unavailable.', 'error');
     return;
   }
-  showToast('Downloaded Excel (.xlsx) workbook.');
+
+  const s = store.getState();
+  const colTypes = s.colTypes || [];
+
+  // Build worksheet from data
+  const ws = XLSX.utils.aoa_to_sheet(data || []);
+
+  // Apply Excel number formats based on detected column types
+  // Column letters: A, B, C, ...
+  const colLetters = [];
+  for (let c = 0; c < (data[0] ? data[0].length : 0); c++) {
+    colLetters.push(XLSX.utils.encode_col(c));
+  }
+
+  for (let c = 0; c < colTypes.length; c++) {
+    const colLetter = colLetters[c];
+    const type = colTypes[c] || 'text';
+    const format = type === 'currency' ? '#,##0.00' : type === 'number' ? '#,##0.##' : type === 'integer' ? '#,##0' : type === 'date' ? 'dd-mm-yyyy' : 'General';
+
+    // Apply format to all data rows (skip header row 1)
+    const range = XLSX.utils.decode_range(ws['!ref'] || 'A1');
+    for (let r = range.s.r + 1; r <= range.e.r; r++) {
+      const cellRef = colLetter + (r + 1);
+      const cell = ws[cellRef];
+      if (cell && cell.t !== 's' && cell.t !== 'z') {
+        cell.z = format;
+      }
+    }
+  }
+
+  // @ts-ignore
+  const wb = XLSX.utils.book_new();
+  // @ts-ignore
+  XLSX.utils.book_append_sheet(wb, ws, 'Extracted Table');
+  // @ts-ignore
+  XLSX.writeFile(wb, filename);
+  showToast('Downloaded Excel (.xlsx) workbook with column formatting.');
 }
 
 // --- Canvas to PDF Helper (for images and raster documents) ---
@@ -3450,6 +3641,15 @@ const ExtractedTablePanel = (state, dispatch) => {
             <span class="value-badge">
               ${totalRows} Rows × ${numCols} Cols
             </span>
+          ` : ""}
+          ${hasData && state.colTypes && state.colTypes.length > 0 ? html`
+            <div class="flex gap-1">
+              ${state.colTypes.map((type, idx) => html`
+                <span class="value-badge" style="font-size: 0.65rem; padding: 1px 6px;" title="Column ${idx + 1}: ${type}">
+                  ${type === 'currency' ? '💰' : type === 'date' ? '📅' : type === 'integer' ? '#' : type === 'number' ? '1.5' : 'A'}
+                </span>
+              `)}
+            </div>
           ` : ""}
           ${lwSegmentedControl([
             {
