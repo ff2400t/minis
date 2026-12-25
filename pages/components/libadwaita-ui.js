@@ -508,7 +508,7 @@ export const lwSwitchRow = (title, checked, onChange, subtitle) => html`
  */
 export const lwCheckboxRow = (title, checked, onChange, subtitle) => html`
   <div class="adw-row">
-    <div class="lw-checkbox">
+    <label class="lw-checkbox">
       <input
         type="checkbox"
         ?checked="${checked}"
@@ -516,7 +516,7 @@ export const lwCheckboxRow = (title, checked, onChange, subtitle) => html`
       />
       <span class="lw-checkbox-box"></span>
       <span class="lw-checkbox-label">${title}</span>
-    </div>
+    </label>
     ${when(subtitle, () => html`<div class="adw-row-subtitle" style="margin-left: auto;">${subtitle}</div>`)}
   </div>
 `;

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OnnxTable Studio — In-Browser ONNX OCR Workbench</title>
+
+  <link rel="stylesheet" href="/libadwaita.css">
+  <link rel="stylesheet" href="/vendor/nd-switch.css">
+  <link rel="stylesheet" href="/onnx-table-studio.css">
+  <script type="module" src="/components/app-layout.js"></script>
+
+  <!-- ONNX Runtime Web 1.31.1 (WASM SIMD & WebGPU) -->
+  <script
+    src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js"
+    defer
+    onload="window.dispatchEvent(new Event('ort-ready'))"
+    onerror="window.__ortLoadFailed = true; window.dispatchEvent(new Event('ort-failed'))"
+  ></script>
+</head>
+<body>
+  <onnx-ocr-app></onnx-ocr-app>
+  <script type="module" src="/onnx-ocr.js"></script>
+</body>
+</html>
