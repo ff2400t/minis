@@ -206,6 +206,7 @@ const initialState = {
   highlightedBoxId: null,
   isBusy: false,
   lastResult: null,
+  pageResults: {},
   compareResults: {},
   logs: [],
   toast: { visible: false, message: '' },
@@ -235,6 +236,7 @@ function appReducer(state, action) {
         pdfPage: 1,
         pdfPageCount: 0,
         highlightedBoxId: null,
+        pageResults: {},
         canvasSize: { w: action.w, h: action.h },
         imageVersion: state.imageVersion + 1,
       };
@@ -247,17 +249,30 @@ function appReducer(state, action) {
         pdfPageCount: action.pdfPageCount || 0,
         highlightedBoxId: null,
         lastResult: null,
+        pageResults: {},
         canvasSize: { w: action.w, h: action.h },
         imageVersion: state.imageVersion + 1,
       };
     case 'SET_PDF_PAGE':
       return { ...state, pdfPage: action.page, pdfPageCount: action.pageCount ?? state.pdfPageCount };
+    case 'SET_PAGE_RESULTS':
+      return { ...state, pageResults: action.results || {} };
+    case 'SET_PAGE_VIEW':
+      return {
+        ...state,
+        pdfPage: action.page,
+        pdfPageCount: action.pageCount ?? state.pdfPageCount,
+        canvasSize: { w: action.w ?? state.canvasSize.w, h: action.h ?? state.canvasSize.h },
+        highlightedBoxId: null,
+        imageVersion: state.imageVersion + 1,
+      };
     case 'SET_ZOOM':
       return { ...state, zoom: action.zoom };
     case 'UPDATE_TRANSFORM':
       return {
         ...state,
         transforms: { ...state.transforms, ...action.patch },
+        pageResults: {},
         imageVersion: state.imageVersion + 1,
       };
     case 'ROTATE_90':
@@ -267,12 +282,14 @@ function appReducer(state, action) {
           ...state.transforms,
           rot90: (state.transforms.rot90 + action.delta) % 360,
         },
+        pageResults: {},
         imageVersion: state.imageVersion + 1,
       };
     case 'RESET_TRANSFORMS':
       return {
         ...state,
         transforms: { ...DEFAULT_TRANSFORMS },
+        pageResults: {},
         imageVersion: state.imageVersion + 1,
       };
     case 'UPDATE_SETTING':
@@ -420,6 +437,7 @@ const runtimeRef = {
   activeSampleMeta: null,
   pdfDoc: null,
   abortController: null,
+  batchRunning: false,
   lastRenderedImageVersion: 0,
   lastLogCount: 0,
   toastTimer: null,
@@ -862,33 +880,86 @@ function loadSyntheticSample(sampleId, autoPreview = true) {
   }
 }
 
-async function renderPdfPage(pageNum) {
+async function renderPdfPageToCanvas(pageNum) {
   const doc = runtimeRef.pdfDoc;
-  if (!doc) return;
+  if (!doc) return null;
   const clamped = Math.max(1, Math.min(doc.numPages, pageNum));
   const page = await doc.getPage(clamped);
   const baseVp = page.getViewport({ scale: 1 });
   const scale = Math.min(2.0, 1600 / Math.max(baseVp.width, baseVp.height));
   const vp = page.getViewport({ scale });
-  runtimeRef.sourceCanvas.width = Math.round(vp.width);
-  runtimeRef.sourceCanvas.height = Math.round(vp.height);
-  const ctx = runtimeRef.sourceCanvas.getContext('2d');
+  const sc = runtimeRef.sourceCanvas;
+  sc.width = Math.round(vp.width);
+  sc.height = Math.round(vp.height);
+  const ctx = sc.getContext('2d');
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, runtimeRef.sourceCanvas.width, runtimeRef.sourceCanvas.height);
+  ctx.fillRect(0, 0, sc.width, sc.height);
   await page.render({ canvasContext: ctx, viewport: vp }).promise;
   runtimeRef.activeSampleMeta = null;
+  return { page: clamped, w: sc.width, h: sc.height };
+}
+
+async function renderPdfPage(pageNum) {
+  const res = await renderPdfPageToCanvas(pageNum);
+  if (!res) return;
   runtimeRef.heatmapImageData = null;
-  const label = store.getState().customImageLabel || 'Document.pdf';
+  const s = store.getState();
+  // A batch run produced per-page results — navigation shows the stored result for that page.
+  const stored = s.pageResults?.[res.page] ?? null;
   store.dispatch({
-    type: 'SET_CUSTOM_IMAGE',
-    label,
-    w: runtimeRef.sourceCanvas.width,
-    h: runtimeRef.sourceCanvas.height,
-    pdfPage: clamped,
-    pdfPageCount: doc.numPages,
+    type: 'SET_PAGE_VIEW',
+    page: res.page,
+    pageCount: runtimeRef.pdfDoc?.numPages || 0,
+    w: res.w,
+    h: res.h,
   });
+  if (stored) {
+    store.dispatch({ type: 'SET_RESULT', result: stored });
+    return;
+  }
   const previewRes = runOfflineHeuristicTest(store.getState().activeEngine);
   if (previewRes) store.dispatch({ type: 'SET_RESULT', result: previewRes });
+}
+
+async function runBatchPages(mode) {
+  const engineId = store.getState().activeEngine;
+  const spec = ENGINE_SPECS[engineId];
+  const doc = runtimeRef.pdfDoc;
+  if (!doc) throw new Error('No PDF loaded');
+  const totalPages = doc.numPages;
+  const pageResults = {};
+  let totalMs = 0, totalLines = 0, totalTables = 0;
+
+  runtimeRef.batchRunning = true;
+  try {
+    for (let p = 1; p <= totalPages; p++) {
+      if (runtimeRef.abortController?.signal?.aborted) throw new DOMException('Cancelled by user', 'AbortError');
+      setBanner('info', `Processing page ${p} of ${totalPages}`, spec.name, ((p - 1) / Math.max(1, totalPages)) * 100, true);
+      await renderPdfPageToCanvas(p);
+      paintProcessedCanvas();
+      const res = mode === 'live' ? await runRealOnnx(engineId) : runOfflineHeuristicTest(engineId);
+      if (!res) throw new Error(`Page ${p} produced no result`);
+      pageResults[p] = res;
+      totalMs += res.totalMs || 0;
+      totalLines += res.lines?.length || 0;
+      totalTables += res.tables?.length || 0;
+      logMsg('INFO', `Page ${p}/${totalPages} · ${res.lines.length} lines · ${res.tables.length} tables`);
+      await yieldToUI();
+    }
+  } finally {
+    runtimeRef.batchRunning = false;
+  }
+
+  // Leave the source pane on page 1 with its result visible
+  await renderPdfPageToCanvas(1);
+  paintProcessedCanvas();
+  const w = runtimeRef.sourceCanvas.width;
+  const h = runtimeRef.sourceCanvas.height;
+  store.dispatch({ type: 'SET_PAGE_RESULTS', results: pageResults });
+  store.dispatch({ type: 'SET_PAGE_VIEW', page: 1, pageCount: totalPages, w, h });
+  if (pageResults[1]) store.dispatch({ type: 'SET_RESULT', result: pageResults[1] });
+
+  return { totalPages, totalMs, totalLines, totalTables };
 }
 
 async function loadPdfFile(file) {
@@ -961,10 +1032,10 @@ function loadImageFile(file) {
   reader.readAsDataURL(file);
 }
 
-function applyTransformsAndDraw() {
+function paintProcessedCanvas() {
   const sc = runtimeRef.sourceCanvas;
   const pc = runtimeRef.processedCanvas;
-  if (!sc.width || !sc.height) return;
+  if (!sc.width || !sc.height) return null;
 
   const t = store.getState().transforms;
   const rotRad = (t.rot90 * Math.PI) / 180;
@@ -1013,6 +1084,14 @@ function applyTransformsAndDraw() {
     }
     ctx.putImageData(img, 0, 0);
   }
+  return { w, h };
+}
+
+function applyTransformsAndDraw() {
+  const painted = paintProcessedCanvas();
+  if (!painted) return;
+  const pc = runtimeRef.processedCanvas;
+  const { w, h } = painted;
 
   const disp = runtimeRef.dom.displayCanvas;
   if (disp) {
@@ -1044,11 +1123,12 @@ function drawOverlays() {
   const s = store.getState();
   const { overlays, lastResult: res, highlightedBoxId } = s;
 
-  if (overlays.heatmap && runtimeRef.heatmapImageData) {
+  const heatmapData = res?.heatmapImageData || runtimeRef.heatmapImageData;
+  if (overlays.heatmap && heatmapData) {
     const tmp = document.createElement('canvas');
-    tmp.width = runtimeRef.heatmapImageData.width;
-    tmp.height = runtimeRef.heatmapImageData.height;
-    tmp.getContext('2d').putImageData(runtimeRef.heatmapImageData, 0, 0);
+    tmp.width = heatmapData.width;
+    tmp.height = heatmapData.height;
+    tmp.getContext('2d').putImageData(heatmapData, 0, 0);
     ctx.save();
     ctx.globalAlpha = 0.45;
     ctx.drawImage(tmp, 0, 0, ov.width, ov.height);
@@ -1176,7 +1256,9 @@ async function fetchWithCache(url, onProgress) {
       if (hit) return new Uint8Array(await hit.arrayBuffer());
     } catch (_) {}
   }
-  const res = await fetch(url, signal ? { signal } : undefined);
+  // No-referer policy: Hugging Face rejects the Pages site's Referer header,
+  // so the fetch must omit it.
+  const res = await fetch(url, { referrerPolicy: 'no-referrer', ...(signal ? { signal } : {}) });
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url.split('/').pop()}`);
   const total = Number(res.headers.get('content-length') || 0);
   const reader = res.body?.getReader();
@@ -1992,6 +2074,7 @@ async function runRealOnnx(engineId) {
   let dictLogged = false;
   const manualOffset = settings.dictOffset || 'auto';
   for (let i = 0; i < boxes.length; i++) {
+    if (runtimeRef.abortController?.signal?.aborted) throw new DOMException('Cancelled by user', 'AbortError');
     if (i % 6 === 0) {
       setBanner('info', `Recognizing line ${i + 1} / ${boxes.length}`, ENGINE_SPECS[engineId].name, 42 + (i / Math.max(1, boxes.length)) * 50, true);
       await yieldToUI();
@@ -2045,6 +2128,7 @@ async function runRealOnnx(engineId) {
     engineName: ENGINE_SPECS[engineId].name,
     mode: 'live-onnx',
     modeLabel: `LIVE ONNX (${bundle.epUsed.toUpperCase()})`,
+    heatmapImageData: runtimeRef.heatmapImageData,
     runtime: `onnxruntime-web 1.31.1 · ${bundle.epUsed}`,
     footprintMB: +(bundle.downloadedBytes / 1048576).toFixed(2),
     totalMs, rotationApplied,
@@ -2191,6 +2275,7 @@ function runOfflineHeuristicTest(engineId) {
     engineId,
     engineName: ENGINE_SPECS[engineId].name + (engineId === 'pp-ocr-v6' ? ` (${s.ppTier})` : ''),
     mode: 'offline-heuristic',
+    heatmapImageData: runtimeRef.heatmapImageData,
     modeLabel: 'OFFLINE HEURISTIC',
     runtime: 'Canvas projection + metadata preview (non-ONNX)',
     footprintMB: engineId === 'pp-ocr-v6' ? ENGINE_SPECS['pp-ocr-v6'].tiers[s.ppTier].approxMB : ENGINE_SPECS[engineId].approxMB,
@@ -2321,20 +2406,42 @@ const actions = {
       showToast(`Cache clear failed: ${err.message}`);
     }
   },
-  runOfflineTest() {
-    const res = runOfflineHeuristicTest(store.getState().activeEngine);
-    if (!res) return;
-    store.dispatch({ type: 'SET_RESULT', result: res });
-    setBanner('warn', `${res.modeLabel} · ${res.engineName}`, `${res.totalMs} ms · ${res.lines.length} boxes`, null, false);
-    logMsg('INFO', `Offline Quick Test (${res.engineName}): ${res.lines.length} boxes, ${res.tables.length} tables, ${res.totalMs} ms`);
+  async runOfflineTest() {
+    const s = store.getState();
+    if (s.isBusy) return;
+    runtimeRef.abortController = new AbortController();
+    store.dispatch({ type: 'SET_BUSY', busy: true });
+    try {
+      if (runtimeRef.pdfDoc && runtimeRef.pdfDoc.numPages > 1) {
+        const out = await runBatchPages('offline');
+        setBanner('warn', `OFFLINE HEURISTIC preview · ${out.totalPages} pages`, `${out.totalMs} ms total · ${out.totalLines} lines · ${out.totalTables} tables`, 100, false);
+        logMsg('INFO', `Offline Quick Test (${ENGINE_SPECS[s.activeEngine].name}): ${out.totalPages} pages, ${out.totalLines} lines, ${out.totalMs} ms`);
+        showToast(`Processed ${out.totalPages} pages (offline preview)`);
+        return;
+      }
+      const res = runOfflineHeuristicTest(s.activeEngine);
+      if (!res) return;
+      store.dispatch({ type: 'SET_RESULT', result: res });
+      setBanner('warn', `${res.modeLabel} · ${res.engineName}`, `${res.totalMs} ms · ${res.lines.length} boxes`, null, false);
+      logMsg('INFO', `Offline Quick Test (${res.engineName}): ${res.lines.length} boxes, ${res.tables.length} tables, ${res.totalMs} ms`);
+    } catch (err) {
+      if (err?.name === 'AbortError') {
+        setBanner('warn', 'Cancelled by user', '', null, false);
+        logMsg('WARN', 'Quick Test cancelled by user.');
+      } else {
+        logMsg('ERROR', err.message);
+        showToast(`Quick Test failed: ${err.message}`);
+      }
+    } finally {
+      runtimeRef.abortController = null;
+      store.dispatch({ type: 'SET_BUSY', busy: false });
+    }
   },
   cancelRun() {
     if (runtimeRef.abortController) {
       runtimeRef.abortController.abort();
-      runtimeRef.abortController = null;
       setBanner('warn', 'Cancelled by user', '', null, false);
-      logMsg('WARN', 'ONNX run cancelled by user.');
-      store.dispatch({ type: 'SET_BUSY', busy: false });
+      logMsg('WARN', 'Run cancelled by user.');
     }
   },
   setZoom(zoom) {
@@ -2346,13 +2453,31 @@ const actions = {
     await renderPdfPage(s.pdfPage + delta);
   },
   async exportXlsx() {
-    const res = store.getState().lastResult;
-    if (!res?.tables?.length) {
-      showToast('No tables to export');
-      return;
-    }
+    const s = store.getState();
+    const pageResults = s.pageResults || {};
+    const batchPageNums = Object.keys(pageResults).map(Number).sort((a, b) => a - b);
     try {
       await ensureSheetJs();
+      if (batchPageNums.length > 1) {
+        const sheets = [];
+        batchPageNums.forEach((p) => {
+          tablesToXlsxSheets(pageResults[p].tables)?.forEach((sheet) => {
+            sheets.push({ name: `P${p} ${sheet.name}`, rows: sheet.rows });
+          });
+        });
+        if (!sheets.length) {
+          showToast('No tables to export');
+          return;
+        }
+        exportSheetsToXlsx(sheets, 'ocr-tables.xlsx');
+        showToast(`Exported ${sheets.length} sheets (${batchPageNums.length} pages)`);
+        return;
+      }
+      const res = s.lastResult;
+      if (!res?.tables?.length) {
+        showToast('No tables to export');
+        return;
+      }
       const sheets = tablesToXlsxSheets(res.tables);
       exportSheetsToXlsx(sheets, 'ocr-tables.xlsx');
       showToast('Exported ocr-tables.xlsx');
@@ -2366,6 +2491,13 @@ const actions = {
     runtimeRef.abortController = new AbortController();
     store.dispatch({ type: 'SET_BUSY', busy: true });
     try {
+      if (runtimeRef.pdfDoc && runtimeRef.pdfDoc.numPages > 1) {
+        const out = await runBatchPages('live');
+        setBanner('ok', `LIVE ONNX complete · ${out.totalPages} pages`, `${out.totalMs} ms total · ${out.totalLines} lines · ${out.totalTables} tables`, 100, false);
+        logMsg('INFO', `Batch ONNX run complete: ${out.totalPages} pages, ${out.totalLines} lines, ${out.totalMs} ms`);
+        showToast(`Processed ${out.totalPages} pages`);
+        return;
+      }
       const res = await runRealOnnx(s.activeEngine);
       store.dispatch({ type: 'SET_RESULT', result: res });
       setBanner('ok', `${res.modeLabel} complete · ${res.engineName}`, `${res.totalMs} ms · ${res.lines.length} lines`, 100, false);
@@ -2587,10 +2719,10 @@ const EngineBarView = (s) => {
             : html`
                 <button type="button" class="btn btn-primary onnx-btn-bar" @click=${actions.runOnnx} title="Run ONNX OCR (Ctrl/Cmd+Enter)">
                   <svg class="onnx-icon-sm" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
-                  Run ONNX OCR
+                  ${s.pdfPageCount > 1 ? 'Run All Pages' : 'Run ONNX OCR'}
                 </button>
               `}
-          <button type="button" class="btn btn-secondary onnx-btn-bar" @click=${actions.runOfflineTest}>
+          <button type="button" class="btn btn-secondary onnx-btn-bar" ?disabled=${s.isBusy} @click=${actions.runOfflineTest}>
             <svg class="onnx-icon-sm" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
             Quick Test
           </button>
@@ -2648,6 +2780,9 @@ const SampleStripView = (s) => {
               <option value=${sample.id}>${sample.label}</option>
             `)}
           </select>
+          ${Object.keys(s.pageResults || {}).length > 1
+            ? html`<span class="onnx-mono text-xs onnx-muted">✓ ${Object.keys(s.pageResults).length} pages processed</span>`
+            : nothing}
         </div>
         <div class="onnx-toolbar-group">
           ${s.pdfPageCount > 1
@@ -2810,6 +2945,7 @@ const RenderedTabView = (s) => {
 
 const OutputPaneView = (s) => {
   const res = s.lastResult;
+  const batchPages = Object.keys(s.pageResults || {}).map(Number).sort((a, b) => a - b);
   const modeLabel = res ? res.modeLabel : 'INITIALIZING';
   const badgeCls = res?.mode === 'live-onnx'
     ? 'onnx-badge onnx-badge-ok onnx-mono uppercase'
@@ -2839,8 +2975,14 @@ const OutputPaneView = (s) => {
         <div class="onnx-toolbar-group">
           <span class=${badgeCls}>${modeLabel}</span>
           <span class="text-xs font-bold">${res?.engineName || ENGINE_SPECS[s.activeEngine].name}</span>
+          ${batchPages.length > 1
+            ? html`<span class="onnx-badge onnx-badge-accent onnx-mono">BATCH ${batchPages.length} pages</span>`
+            : nothing}
         </div>
         <div class="onnx-toolbar-group onnx-mono onnx-meta-text">
+          ${s.pdfPageCount > 1
+            ? html`<span class="onnx-badge onnx-mono">Page ${s.pdfPage}/${s.pdfPageCount}</span>`
+            : nothing}
           <span class="onnx-badge">Time: <strong>${typeof res?.totalMs === 'number' ? `${res.totalMs} ms` : '–'}</strong></span>
           <span class="onnx-badge">Lines: <strong>${res?.lines?.length ?? 0}</strong></span>
           ${typeof res?.cer === 'number'
@@ -3266,7 +3408,7 @@ function OnnxOcrApp() {
 
     const disp = domRef.current.displayCanvas;
     const pc = runtimeRef.processedCanvas;
-    if (disp && pc.width > 0 && pc.height > 0) {
+    if (!runtimeRef.batchRunning && disp && pc.width > 0 && pc.height > 0) {
       if (s.imageVersion !== runtimeRef.lastRenderedImageVersion || disp.width !== pc.width || disp.height !== pc.height) {
         if (applyTransformsAndDraw()) {
           runtimeRef.lastRenderedImageVersion = s.imageVersion;
