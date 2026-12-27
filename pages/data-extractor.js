@@ -4,6 +4,8 @@
  * @property {string[]} matches - Array of keywords to match
  * @property {RegExp} metadata - The regular expression used to extract metadata from the text.
  * @property {RegExp} [table] - The regular expression used to match table data from the text.
+ * @property {string} [metadataFlags] - Flags used to compile the metadata regex.
+ * @property {string} [tableFlags] - Flags used to compile the table regex.
  * @property {ParseFunc} [func] - A function that processes the text and applies regex patterns to extract metadata and table data.
  */
 
@@ -22,238 +24,377 @@
  */
 
 /**
- * @type {Parser[]}
+ * JSON-serializable parser config as stored in the external source.
+ *
+ * @typedef {Object} ExternalParserConfig
+ * @property {string} name - Extractor name
+ * @property {string[]} matches - Keywords used for auto-detection
+ * @property {string} [metadata] - Metadata regex pattern (string form)
+ * @property {string} [metadataFlags="s"] - Metadata regex flags
+ * @property {string} [table] - Table regex pattern (string form)
+ * @property {string} [tableFlags="g"] - Table regex flags
+ * @property {string} [extractorFunc="generalDocumentParser"] - Name of the
+ *   extractor function (resolved from FUNCTIONS_MAP at load time)
  */
-export const BUILT_IN_PARSERS = [
-  {
-    name: "GST Challan",
-    matches: ["GOODS AND SERVICES TAX", "PAYMENT RECEIPT"],
-    metadata:
-      // /Name:\s+(?<Name>.*?)\s+Address.*?GSTIN:\s+(?<GSTIN>\w+).*?Date :\s+(?<Date>\d\d\/\d\d\/\d{4}).*?(?<StateCode>\d+)\s+(?<StateName>[^\d]+?)\s+SGST/s,
-      /Date : (?<DepositDate>\d\d[\/-]\d\d[\/-]\d{4}) .* GSTIN: (?<GSTIN>.*?) .* Name:\s+(?<Name>.*?) Address.* \s+(?<StateName>[^\d]+?)\s+SGST/s,
-    table:
-      /(?<name>\w+)\(.*?\)\s+(?<tax>-|\d+)\s+(?<interest>-|\d+)\s+(?<penalty>-|\d+)\s+(?<fees>-|\d+)\s+(?<others>-|\d+)\s+(?<total>-|\d+)\s+/g,
-    /** @type {ParseFunc} **/
-    func: (text, metaRx, tableRx) => {
-      /** @type {StringMap} */
-      const metadataFields = {};
-      // @ts-ignore: we know this will have a metadata regex
-      const metaMatch = text.match(metaRx);
-      if (metaMatch && metaMatch.groups) {
-        Object.assign(metadataFields, metaMatch.groups);
-      }
 
-      // @ts-ignore
-      const matches = [...text.matchAll(tableRx)];
-      const headers = [
-        "Head",
-        "Tax",
-        "Interest",
-        "Penalty",
-        "Fees",
-        "Others",
-        "Total",
-      ];
-      const dataRows = matches.map(
-        (m) =>
-          m.groups
-            ? [
-              m.groups.name,
-              m.groups.tax,
-              m.groups.interest,
-              m.groups.penalty,
-              m.groups.fees,
-              m.groups.others,
-              m.groups.total,
-            ]
-            : [],
+/**
+ * Map of named extractor functions referenced by external parser configs.
+ * External configs store only `extractorFunc` (a string name); the real
+ * implementation is resolved here at load time. This keeps regexes editable
+ * outside the repo while preserving custom extraction logic.
+ *
+ * @type {Object.<string, ParseFunc>}
+ */
+export const FUNCTIONS_MAP = {
+  generalDocumentParser,
+  gstChallanExtractor,
+  gstr3bExtractor,
+  idbiBankExtractor,
+};
+
+/**
+ * GST Challan extractor: metadata + itemized tax table + grand total fallback.
+ * @type {ParseFunc}
+ */
+function gstChallanExtractor(text, metaRx, tableRx) {
+  /** @type {StringMap} */
+  const metadataFields = {};
+  // @ts-ignore: we know this will have a metadata regex
+  const metaMatch = text.match(metaRx);
+  if (metaMatch && metaMatch.groups) {
+    Object.assign(metadataFields, metaMatch.groups);
+  }
+
+  // @ts-ignore
+  const matches = [...text.matchAll(tableRx)];
+  const headers = [
+    "Head",
+    "Tax",
+    "Interest",
+    "Penalty",
+    "Fees",
+    "Others",
+    "Total",
+  ];
+  const dataRows = matches.map(
+    (m) =>
+      m.groups
+        ? [
+          m.groups.name,
+          m.groups.tax,
+          m.groups.interest,
+          m.groups.penalty,
+          m.groups.fees,
+          m.groups.others,
+          m.groups.total,
+        ]
+        : [],
+  );
+
+  const totalMatch = text.match(/Total Amount\s+([\d,]+)/);
+  // @ts-ignore it's fine
+  if (
+    totalMatch &&
+    !matches.find((m) => m.groups && m.groups.name === "Total")
+  ) {
+    dataRows.push([
+      "Grand Total",
+      "-",
+      "-",
+      "-",
+      "-",
+      "-",
+      totalMatch[1].replace(/,/g, ""),
+    ]);
+  }
+  return {
+    headers,
+    rows: dataRows,
+    metadataFields,
+  };
+}
+
+/**
+ * GSTR-3B extractor: metadata + section-wise tax table.
+ * @type {ParseFunc}
+ */
+function gstr3bExtractor(text, metadataRegex, tableRegex) {
+  if (metadataRegex === undefined || tableRegex === undefined) {
+    return;
+  }
+  try {
+    const metaMatch = text.match(metadataRegex);
+    let metadataFields = metaMatch && metaMatch.groups
+      ? metaMatch.groups
+      : {};
+
+    const matches = [...text.matchAll(tableRegex)];
+    let headers = matches.length > 0 && matches[0].groups
+      ? Object.keys(matches[0].groups).map((k) =>
+        k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, " ")
+      )
+      : [];
+    let dataRows = matches.length > 0 && matches[0].groups
+      ? matches.map((m) =>
+        m.groups
+          ? Object.values(m.groups).map((val) =>
+            val ? val.trim().replace(/,/g, "") : ""
+          )
+          : []
+      )
+      : [];
+
+    return { headers, rows: dataRows, metadataFields };
+  } catch (e) {
+    console.error("GSTR-3B: Table Regex Error", e);
+  }
+}
+
+/**
+ * IDBI Bank Statement extractor: typed metadata fields + signed amount table.
+ * @type {ParseFunc}
+ */
+function idbiBankExtractor(text, metaRx, tableRx) {
+  // @ts-ignore: we know this will have a metadata regex
+  const metadataMatch = text.match(metaRx);
+  const metadataFields = {
+    "Account Name": metadataMatch?.groups?.Name?.trim() || "N/A",
+    "Account Number": metadataMatch?.groups?.AccNo || "N/A",
+  };
+
+  // @ts-ignore
+  const matches = [...text.matchAll(tableRx)];
+  const headers = [
+    "Date",
+    "Particulars/Description",
+    "Type",
+    "Amount",
+    "Serial No",
+    "Balance",
+  ];
+  const dataRows = matches.map((m) => {
+    /** @type {any} */
+    const g = m.groups;
+    const amount = g.type === "Dr." ? `-${g.Amt}` : g.Amt;
+    return [
+      g.date,
+      g.particular.trim(),
+      g.type,
+      amount.replace(/,/g, ""),
+      g.serialNo,
+      g.Bal.replace(/,/g, ""),
+    ];
+  });
+  return {
+    headers,
+    rows: dataRows,
+    metadataFields,
+  };
+}
+
+/**
+ * Normalize and validate a parsed JSON custom parser config object.
+ * Supports flat `{ metadata, metadataFlags, table, tableFlags }` and
+ * nested `{ metadata: { pattern, flags }, table: { pattern, flags } }`.
+ *
+ * @param {any} raw
+ */
+function normalizeParserConfigObject(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("Config must be a JSON object.");
+  }
+
+  const name = typeof raw.name === "string" ? raw.name.trim() : "";
+  if (!name) {
+    throw new Error('Field "name" (non-empty string) is required.');
+  }
+
+  let matches = [];
+  if (Array.isArray(raw.matches)) {
+    matches = raw.matches
+      .map((/** @type {any} */ s) => (typeof s === "string" ? s.trim() : ""))
+      .filter((/** @type {string} */ s) => s.length > 0);
+  } else if (typeof raw.matches === "string") {
+    matches = raw.matches
+      .split(",")
+      .map((/** @type {string} */ s) => s.trim())
+      .filter((/** @type {string} */ s) => s.length > 0);
+  }
+  if (matches.length === 0) {
+    throw new Error('Field "matches" must contain at least one keyword string.');
+  }
+
+  let metadata = "";
+  let metadataFlags = typeof raw.metadataFlags === "string" ? raw.metadataFlags : "s";
+  if (raw.metadata && typeof raw.metadata === "object" && !Array.isArray(raw.metadata)) {
+    metadata = typeof raw.metadata.pattern === "string" ? raw.metadata.pattern : "";
+    if (typeof raw.metadata.flags === "string") metadataFlags = raw.metadata.flags;
+  } else if (typeof raw.metadata === "string") {
+    metadata = raw.metadata;
+  }
+
+  let table = "";
+  let tableFlags = typeof raw.tableFlags === "string" ? raw.tableFlags : "g";
+  if (raw.table && typeof raw.table === "object" && !Array.isArray(raw.table)) {
+    table = typeof raw.table.pattern === "string" ? raw.table.pattern : "";
+    if (typeof raw.table.flags === "string") tableFlags = raw.table.flags;
+  } else if (typeof raw.table === "string") {
+    table = raw.table;
+  }
+
+  if (table && !tableFlags.includes("g")) {
+    tableFlags = `${tableFlags}g`;
+  }
+
+  if (metadata) {
+    try {
+      new RegExp(metadata, metadataFlags);
+    } catch (e) {
+      throw new Error(`Invalid metadata regex or flags ("${metadataFlags}"): ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  if (table) {
+    try {
+      new RegExp(table, tableFlags);
+    } catch (e) {
+      throw new Error(`Invalid table regex or flags ("${tableFlags}"): ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  return {
+    name,
+    matches,
+    metadata,
+    metadataFlags,
+    table,
+    tableFlags,
+  };
+}
+
+/**
+ * Parse a single JSON parser config string.
+ * @param {string} jsonText
+ */
+function parseParserJsonConfig(jsonText) {
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch (e) {
+    throw new Error(`Invalid JSON: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return normalizeParserConfigObject(parsed);
+}
+
+/**
+ * Compile a custom or built-in regex pattern with optional flags.
+ * @param {RegExp | string | undefined} pattern
+ * @param {string | undefined} flags
+ * @param {string} defaultFlags
+ * @param {boolean} [ensureGlobal]
+ * @returns {RegExp | undefined}
+ */
+function compileParserRegex(pattern, flags, defaultFlags, ensureGlobal = false) {
+  if (!pattern) return undefined;
+  if (pattern instanceof RegExp) return pattern;
+  if (typeof pattern === "string") {
+    let effectiveFlags = typeof flags === "string" ? flags : defaultFlags;
+    if (ensureGlobal && !effectiveFlags.includes("g")) {
+      effectiveFlags = `${effectiveFlags}g`;
+    }
+    return new RegExp(pattern, effectiveFlags);
+  }
+  return undefined;
+}
+
+/**
+ * Resolve a single external parser config into a runtime Parser object:
+ * compiles regex patterns from strings and resolves the `extractorFunc`
+ * name against FUNCTIONS_MAP.
+ *
+ * @param {any} raw
+ * @returns {Parser}
+ */
+function resolveParserConfig(raw) {
+  const normalized = normalizeParserConfigObject(raw);
+  const metaRx = normalized.metadata
+    ? new RegExp(normalized.metadata, normalized.metadataFlags)
+    : undefined;
+  const tableRx = normalized.table
+    ? new RegExp(normalized.table, normalized.tableFlags)
+    : undefined;
+
+  const funcName = raw && typeof raw.extractorFunc === "string"
+    ? raw.extractorFunc
+    : undefined;
+  const func =
+    funcName && typeof FUNCTIONS_MAP[funcName] === "function"
+      ? FUNCTIONS_MAP[funcName]
+      : generalDocumentParser;
+
+  return {
+    name: normalized.name,
+    matches: normalized.matches,
+    metadata: metaRx,
+    metadataFlags: normalized.metadataFlags,
+    table: tableRx,
+    tableFlags: normalized.tableFlags,
+    func,
+  };
+}
+
+/**
+ * Load built-in parsers from an external JSON source.
+ *
+ * Each config entry may reference an extractor function by name via
+ * `extractorFunc`; implementations are resolved from FUNCTIONS_MAP so the
+ * external file only stores regexes and function names.
+ *
+ * On any failure (network, invalid JSON, invalid regexes) it returns an
+ * empty array and logs a warning.
+ *
+ * @param {string} [url] - External JSON URL.
+ * @returns {Promise<Parser[]>}
+ */
+export async function loadBuiltInParsers(url) {
+  let configs;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    configs = await response.json();
+  } catch (e) {
+    console.warn(
+      "Failed to load external extractor config; no built-in parsers available:",
+      e,
+    );
+    configs = [];
+  }
+
+  if (!Array.isArray(configs)) {
+    configs = [];
+  }
+
+  /** @type {Parser[]} */
+  const parsers = [];
+  for (let i = 0; i < configs.length; i++) {
+    try {
+      parsers.push(resolveParserConfig(configs[i]));
+    } catch (e) {
+      console.warn(
+        `Skipping invalid extractor config entry #${i}: ${
+          e instanceof Error ? e.message : String(e)
+        }`,
       );
+    }
+  }
 
-      const totalMatch = text.match(/Total Amount\s+([\d,]+)/);
-      // @ts-ignore it's fine
-      if (totalMatch && !matches.find((m) => m.groups.name === "Total")) {
-        dataRows.push([
-          "Grand Total",
-          "-",
-          "-",
-          "-",
-          "-",
-          "-",
-          totalMatch[1].replace(/,/g, ""),
-        ]);
-      }
-      return {
-        headers,
-        rows: dataRows,
-        metadataFields,
-      };
-    },
-  },
-  {
-    name: "GSTR-3B",
-    matches: ["Form GSTR-3B", "See rule 61(5)"],
-    metadata:
-      /Year (?<Year>[\d-]+)\s+Period\s+(?<Period>.*)\s+GSTIN\s+of\s+the\s+supplier\s+(?<GSTIN>\w+)\s+2\(a\)\.\s+Legal\s+name\s+of\s+the\s+registered\s+person\s+(?<Name>.*)\s+2\(b\).*Date of ARN (?<ARN_Date>[\d\/]+)/,
-    // another attempt to fix the above
-    table:
-      /\([a-e]\s?\) (?<Particular>[A-Z].*?) (?<TaxableValue>-?\d+\.\d\d|-)\s+(?<IGST>-?\d+\.\d\d|-)\s+(?<CGST>-?\d+\.\d\d|-)\s+(?<SGST>-?\d+\.\d\d|-)\s+(?<Cess>-?\d+\.\d\d|-)\s+/g,
-    /** @type {ParseFunc}*/
-    func: (text, metadataRegex, tableRegex) => {
-      if (metadataRegex === undefined || tableRegex === undefined) {
-        return;
-      }
-      try {
-        const metaMatch = text.match(metadataRegex);
-        let metadataFields = metaMatch && metaMatch.groups
-          ? metaMatch.groups
-          : {};
-
-        const matches = [...text.matchAll(tableRegex)];
-        let headers = matches.length > 0 && matches[0].groups
-          ? Object.keys(matches[0].groups).map((k) =>
-            k.charAt(0).toUpperCase() + k.slice(1).replace(/_/g, " ")
-          )
-          : [];
-        let dataRows = matches.length > 0 && matches[0].groups
-          ? matches.map((m) =>
-            m.groups
-              ? Object.values(m.groups).map((val) =>
-                val ? val.trim().replace(/,/g, "") : ""
-              )
-              : []
-          )
-          : [];
-
-        return { headers, rows: dataRows, metadataFields };
-      } catch (e) {
-        console.error("GSTR-3B: Table Regex Error", e);
-      }
-    },
-  },
-  {
-    name: "TDS",
-    matches: ["INCOME TAX DEPARTMENT", "Challan Receipt", "Nature of Payment"],
-    metadata:
-      /Name : (?<Name>.*?)\s+Ass.*  Nature of Payment : (?<SectionNo>\w+)\s+Amount \(in\s+Rs\.\) : ₹ (?<Amount>\d[\d,.]*).*(?<DepositDate>\d\d\-\s?\w{3}-\d{4}) .* Challan No : (?<ChallanNo>\d+).* Interest ₹ (?<Interest>[\d.,]+)  E Penalty ₹ (?<Penalty>[\d.,]+)  F Fee under section 234E ₹ (?<LateFeesSec234E>[\d.,]+)/,
-    table: undefined,
-  },
-    {
-    name: "TDS-1",
-    matches: ["INCOME TAX DEPARTMENT", "Challan Receipt"],
-    metadata:
-     /Name : (?<Name>.*?)\s+Ass.* Amount \(in\s+Rs\.\) : ₹ (?<Amount>\d[\d,.]*).*(?<DepositDate>\d\d\-\s?\w{3}-\d{4}) .* Challan No : (?<ChallanNo>\d+).* Interest ₹ (?<Interest>[\d.,]+)  E Penalty ₹ (?<Penalty>[\d.,]+)  F Fee under section 234E ₹ (?<LateFeesSec234E>[\d.,]+)/,
-    table: undefined,
-  },
-  {
-    name: "Union Bank Statement",
-    matches: ["Union Bank of India", "Statement of Account"],
-    metadata:
-      /Statement of Account\s+(?<Account_Holder_Name>.*?)\s+.* Account No\s+(?<Account_Number>\d+)/is,
-    table:
-      /(?<date>\d\d-\d\d-\d{4})\s+\d\d:\d\d:\d\d\s+(?<particulars>.*?)\s+(?<amt>[\d,]+\.\d\s?\d)\s+(?<bal>-?\s?[\d,]+\.\d\s?\d)/g,
-  },
-  {
-    name: "Canara Bank Statement",
-    matches: ["Canara Bank does not"],
-    metadata:
-      /Account Number (?<Account_Number>\d+).* Opening Balance Rs\. (?<Opening_Balance>-?[\d,]+\.\d\d)\s+Closing Balance Rs\. (?<Closing_Balance>-?[\d,]+\.\d\d)/s,
-    table:
-      /\s\s(?<date>\d\d-\d\d-\d{4})\s+\d\d:\d\d:\d\d\s+(?<particulars>.*?)\s+(?<amt>[\d+,]+\.\d\d)\s+(?<bal>-?[\d+,]+\.\d\d)/g,
-  },
-  {
-    name: "RBL Bank Statement",
-    matches: ["RBL BANK LTD"],
-    metadata:
-      /Account Name: (?<Account_Name>.*?) Home Branch: .* in Account Number:\s+(?<Account_Number>\d+)\s+.* Opening Balance: ₹ (?<Opening_Balance>[\d,]+\.\d{2})\s+Count Of Debit: \d+\s+Closing Balance: ₹ (?<Closing_Balance>[\d,]+\.\d{2})/s,
-    table:
-      /(?<date>\d\d\/\d\d\/\d{4})\s+\d\d\/\d\d\/\d{4}\s+(?<particular>.*?)\s+(?<amt>[\d,]+\.\s?\d\s?\d)\s+(?<bal>[\d,]+\s?\.\s?\d\s?\d)/g,
-  },
-  {
-    name: "IDBI Bank Statement",
-    matches: ["IDBI Bank or other authorities"],
-    metadata: /^(?<Name>.*?) Address .* A\/C NO: (?<AccNo>\d+)/s,
-    table:
-      /(?<date>\d\d\/\d\d\/\d{4})\s+(?<particular>.*?)\s+(?<type>Dr\.|Cr\.)\s+\w{3}\s+(?<Amt>[\d,]+\.\d{2})\s+\d\d\/\d\d\/\d{4}\s+\d\d:\d\d:\d\d\s+(?<serialNo>\d+)\s+(?<Bal>-?[\d,]+\.\d{2})/g,
-    /** @type ParseFunc **/
-    func: (text, metaRx, tableRx) => {
-      // @ts-ignore: we know this will have a metadata regex
-      const metadataMatch = text.match(metaRx);
-      const metadataFields = {
-        "Account Name": metadataMatch?.groups?.Name?.trim() || "N/A",
-        "Account Number": metadataMatch?.groups?.AccNo || "N/A",
-      };
-
-      // @ts-ignore
-      const matches = [...text.matchAll(tableRx)];
-      const headers = [
-        "Date",
-        "Particulars/Description",
-        "Type",
-        "Amount",
-        "Serial No",
-        "Balance",
-      ];
-      const dataRows = matches.map((m) => {
-        /** @type {any} */
-        const g = m.groups;
-        const amount = g.type === "Dr." ? `-${g.Amt}` : g.Amt;
-        return [
-          g.date,
-          g.particular.trim(),
-          g.type,
-          amount.replace(/,/g, ""),
-          g.serialNo,
-          g.Bal.replace(/,/g, ""),
-        ];
-      });
-      return {
-        headers,
-        rows: dataRows,
-        metadataFields,
-      };
-    },
-  },
-  {
-    name: "PNB",
-    matches: [`Stk Stmt: Stock Statement`, `Trf: Transfer`],
-    metadata:
-      /Account Number (?<AccountNumber>\d+).*?Account Name: (?<Name>.*?) Customer Address/,
-    table:
-      /(?<TxnNo>[A-Z]{1}\d+) (?<date>\d\d\/\d\d\/\d{4}) (?<description>.*?) (?<Amt>-?\s?\d[\d,.\s]+\d) (?<bal>\d[\d,.\s]+\d) (?<Effect>Cr|Dr)/g,
-  },
-  {
-    name: "ICICI",
-    matches: [
-      "PAN can be updated online or at the nearest ICICI Bank Branch .",
-    ],
-    metadata:
-      /^.*?  (?<Name>.*?)  .* (?<OpeningDate>\d\d-\d\d-\d{4}) B\/F (?<OpeningBalance>[\d,.]+)/s,
-    table:
-      /(?<Date>\d\d-\d\d-\d{4}) (?<Particular>.*?) (?<Amount>[\d,]+\.\d\d) (?<Balance>[\d,.]+) /g,
-  },
-  {
-    name: "Professional Tax Challan",
-    matches: ["CHALLAN MTR Form Number-6"],
-    metadata:
-      /Full Name (?<name>.*) Location.*From (?<period>.*) Flat.*TAX (?<amt>\d+\.\d{2}).*RBI Date (?<paymentDate>\d\d\/\d\d\/\d{4})/s,
-  },
-  {
-    name: "Provident Fund Challan Receipts",
-    matches: ["Payment Confirmation Receipt", "TRRN No"],
-    metadata:
-      /ID : (?<Name>.*?) Establishment Name .*? (?<WageMonth>\w+-\d{2,4}) Wage Month : (?<Amt>\d[\d,.]*).*? (Payment|Realization|Payment Confirmation) Date : (?<PaymentDate>\d{2}-\w+-\d{4})/s,
-  },
-  {
-    name: "Provident Fund Challan",
-    matches: [
-      "COMBINED CHALLAN OF A/C NO. 01, 02, 10, 21 & 22 (With EMPLOYEES' PROVIDENT FUND ORGANISATION",
-    ],
-    metadata:
-      /(?<Month>\w+) (?<Year>\d{4}) (?<TRRN>\d{13}) (?<Name>.*) Total Subscribers .* (?<Amt>[\d,]+) Grand Total :/s,
-  },
-];
+  return parsers;
+}
 
 // --- Core Parser Function ---
+
 /**
  * @type {ParseFunc} text
  */

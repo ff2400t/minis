@@ -4,14 +4,16 @@ import {
   // @ts-ignore
   component,
   useCallback,
+  useEffect,
   useMemo,
   useReducer,
   useRef,
+  useState,
 } from "/vendor/haunted.js";
 import "/components/drop-zone.js";
 import "/components/simple-table.js";
 import "/components/status-message.js";
-import { BUILT_IN_PARSERS, generalDocumentParser } from "/data-extractor.js";
+import { generalDocumentParser, loadBuiltInParsers } from "/data-extractor.js";
 import { lwBadge, lwCard, lwGroup, lwRow, lwSegmentedControl } from "/components/libadwaita-ui.js";
 import { stripExtension } from "/utils/table-utils.js";
 import {
@@ -1073,6 +1075,33 @@ function App() {
     oneShotGlobal,
   } = parserState;
 
+  // --- External Built-in Extractor Config (loaded asynchronously) ---
+  const [builtInParsers, setBuiltInParsers] = useState([]);
+  const [parsersLoading, setParsersLoading] = useState(true);
+  const [parsersError, setParsersError] = useState(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadBuiltInParsers("/extractors-config.json")
+      .then((parsers) => {
+        if (!cancelled) {
+          setBuiltInParsers(parsers);
+          setParsersLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          console.error("Failed to load built-in extractor config:", err);
+          setParsersError(err);
+          setParsersLoading(false);
+          setBuiltInParsers([]);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // --- App State (Replaces multiple useState calls) ---
   const [appState, dispatchApp] = useReducer(appReducer, initialAppState);
 
@@ -1114,8 +1143,8 @@ function App() {
       ...p,
       name: p.name + " (Custom)",
     })),
-    ...BUILT_IN_PARSERS,
-  ], [customParsers]);
+    ...builtInParsers,
+  ], [customParsers, builtInParsers]);
 
   // --- Handlers (Memoized) ---
 
@@ -1256,6 +1285,16 @@ function App() {
   // --- File Processing Logic ---
 
   const processFiles = useCallback((/** @type {FileList} */ fileList) => {
+    if (parsersLoading) {
+      dispatchApp({
+        type: "SET_STATUS",
+        payload: {
+          message: "Loading extractor config... please wait.",
+          type: "info",
+        },
+      });
+      return;
+    }
     dispatchApp({ type: "SET_IS_RESULT_VISIBLE", payload: true });
     fileProcessor.current.start(
       fileList,
@@ -1265,7 +1304,7 @@ function App() {
       oneShotRegex,
       oneShotGlobal,
     );
-  }, [allParsers, selectedParser, savedPassword, oneShotRegex, oneShotGlobal]);
+  }, [allParsers, selectedParser, savedPassword, oneShotRegex, oneShotGlobal, parsersLoading]);
 
   const handlePasswordSubmit = useCallback(async () => {
     const { fileToProcess, passwordInput, useForSubsequent } = passwordModal;
@@ -1345,7 +1384,7 @@ function App() {
         ...p,
         name: p.name + " (Custom)",
       })),
-      ...BUILT_IN_PARSERS,
+      ...builtInParsers,
     ];
 
     /** @type {Docs[]} */
@@ -1586,6 +1625,7 @@ function App() {
 
         ${when(activeTab === "extractors", () =>
           renderExtractorsTab(
+            builtInParsers,
             customParsers,
             dispatchParser,
             removeCustomParser,
@@ -1698,7 +1738,7 @@ function App() {
       ${when(
         isParserListModalVisible,
         () =>
-          renderParserListModal(expandedParsers, dispatchParser, customParsers),
+          renderParserListModal(expandedParsers, dispatchParser, customParsers, builtInParsers),
       )}
     </app-layout>
   `;
@@ -1922,6 +1962,7 @@ function countParserMatches(parser, documents) {
 
 /**
  * Tab 2: Available & Custom Extractors
+ * @param {Parser[]} builtInParsers
  * @param {Parser[]} customParsers
  * @param {(action: { type: string; payload?: any }) => void} dispatchParser
  * @param {(index: number) => void} removeCustomParser
@@ -1937,6 +1978,7 @@ function countParserMatches(parser, documents) {
  * @param {() => void} onRerun
  */
 function renderExtractorsTab(
+  builtInParsers,
   customParsers,
   dispatchParser,
   removeCustomParser,
@@ -1960,7 +2002,7 @@ function renderExtractorsTab(
   const filteredCustom = customParsers
     .map((p, idx) => ({ parser: p, idx }))
     .filter(({ parser }) => matchesSearch(parser));
-  const filteredBuiltIn = BUILT_IN_PARSERS
+  const filteredBuiltIn = builtInParsers
     .map((p, idx) => ({ parser: p, idx }))
     .filter(({ parser }) => matchesSearch(parser));
 
@@ -2336,9 +2378,10 @@ function renderExtractedTextsTab(
  * @param {{ [x: string]: any; }} expandedParsers
  * @param {{ (e: { type: string; payload: any }): void}} dispatchParser
  * @param {Parser[]} customParsers
+ * @param {Parser[]} builtInParsers
  */
-function renderParserListModal(expandedParsers, dispatchParser, customParsers) {
-  const builtInParsersHtml = BUILT_IN_PARSERS.map((parser, idx) => {
+function renderParserListModal(expandedParsers, dispatchParser, customParsers, builtInParsers) {
+  const builtInParsersHtml = builtInParsers.map((parser, idx) => {
     const id = `builtin-${idx}`;
     const name = parser.name;
     const matches = parser.matches;
