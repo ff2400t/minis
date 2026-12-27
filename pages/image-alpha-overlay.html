@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Image Alpha Overlay</title>
+
+    <script type="module" src="/components/app-layout.js"></script>
+
+    <link rel="stylesheet" href="/libadwaita.css" />
+
+    <style>
+      /* Custom styles for the alpha overlay tool */
+      .alpha-overlay-img {
+        width: 100%;
+        height: auto;
+        max-width: 400px;
+        margin: 0 auto;
+        border-radius: var(--radius);
+        display: block;
+      }
+
+      .result-div {
+        padding: 0.5rem;
+        gap: 0.75rem;
+        align-items: center;
+        border: 1px solid var(--adw-card-border);
+        border-radius: var(--radius-lg);
+        background-color: var(--adw-card-bg);
+      }
+
+      /* Dropzones */
+      div.dropzone {
+        min-height: 160px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        border: 2px dashed var(--adw-card-border);
+        border-radius: var(--radius-lg);
+        background: var(--adw-card-bg);
+        cursor: pointer;
+        padding: 1rem;
+        text-align: center;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
+      }
+
+      div.dropzone:hover {
+        border-color: var(--adw-accent-bg);
+      }
+
+      div.dropzone.drag-over {
+        border-color: var(--adw-accent-bg);
+        background-color: color-mix(in srgb, var(--adw-accent-bg) 8%, var(--adw-card-bg));
+      }
+
+      div.dropzone .dz-message {
+        color: #94a3b8;
+        font-size: 0.875rem;
+        margin: 0;
+      }
+
+      .dropzone-preview {
+        max-height: 160px;
+        max-width: 100%;
+        border-radius: var(--radius);
+        object-fit: contain;
+      }
+
+      .dropzone-meta {
+        font-size: 0.75rem;
+        color: #94a3b8;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+    </style>
+  </head>
+  <body>
+    <!-- Main Haunted Web Component -->
+    <image-alpha-overlay-app></image-alpha-overlay-app>
+
+    <script type="module" src="/image-alpha-overlay.js"></script>
+  </body>
+</html>
