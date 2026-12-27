@@ -245,6 +245,11 @@ export class AppLayout extends HTMLElement {
         @media (max-width: 768px) {
           main {
             max-width: 100%;
+            padding: 1rem 0.75rem;
+          }
+
+          :host([full-width]) main {
+            padding: 0.75rem 0.75rem;
           }
         }
         

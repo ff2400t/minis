@@ -962,6 +962,8 @@ select:focus {
   cursor: pointer;
   transition: all 0.2s ease;
   color: var(--text-muted);
+  overflow-wrap: break-word;
+  white-space: normal;
 }
 
 .segmented-button.active {
@@ -2004,6 +2006,7 @@ select:focus {
   border-radius: var(--radius-lg);
   padding: 3px;
   gap: 2px;
+  overflow-x: auto;
 }
 
 .lw-segmented-button {
@@ -2117,6 +2120,7 @@ select:focus {
   border-radius: var(--radius-full);
   padding: 2px;
   gap: 2px;
+  overflow-x: auto;
 }
 
 .lw-view-switcher-button {
@@ -2276,6 +2280,7 @@ select:focus {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  overflow-x: auto;
   padding: 8px;
   flex: 1;
   overflow-y: auto;
@@ -2455,6 +2460,7 @@ select:focus {
   align-items: center;
   justify-content: center;
   gap: 2px;
+  overflow-x: auto;
   padding: 6px 8px;
   border: none;
   border-radius: var(--radius);
