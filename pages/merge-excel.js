@@ -399,7 +399,7 @@ function ExcelUnifiedApp() {
                 active: state.mode === "consolidate",
                 onClick: () => dispatch({ type: "SET_MODE", payload: "consolidate" }),
               },
-            ], "260px")
+            ], "50%")
           )}
           <div class="p-4 border-t border-[var(--adw-card-border)]">
             <drop-zone
@@ -431,7 +431,7 @@ function ExcelUnifiedApp() {
                         onClick: () =>
                           dispatch({ type: "SET_OPTION", key: "collisionMode", value: "counter" }),
                       },
-                    ], "190px")
+                    ], "50%")
                   )}
                   ${lwRow(
                     "Skip Empty Sheets",

@@ -6,160 +6,225 @@
     <title>Mini Tools Dashboard</title>
     <link rel="stylesheet" href="/libadwaita.css">
     <script type="module" src="/components/theme-toggle.js"></script>
+    <style>
+      .dashboard-subtitle {
+        color: var(--text-muted);
+        overflow-wrap: anywhere;
+      }
+
+      .dashboard-header-text {
+        min-width: 0;
+      }
+
+      .dashboard-header-text h1 {
+        overflow-wrap: anywhere;
+      }
+
+      .tool-link {
+        display: block;
+        color: inherit;
+        text-decoration: none;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .tool-link .adw-row-content {
+        flex: 1 1 auto;
+        min-width: 0;
+      }
+
+      .tool-link .adw-row-title,
+      .tool-link .adw-row-subtitle {
+        white-space: normal;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+
+      .tool-link > .adw-row > svg {
+        flex-shrink: 0;
+      }
+
+      .adw-card > .tool-link:last-child .adw-row {
+        border-bottom: none;
+      }
+
+      .tool-link:hover .adw-row,
+      .tool-link:focus-visible .adw-row {
+        background-color: color-mix(in srgb, var(--adw-window-fg) 5%, transparent);
+      }
+
+      .tool-link:focus-visible {
+        outline: 2px solid var(--adw-accent-bg);
+        outline-offset: -2px;
+      }
+    </style>
   </head>
   <body>
-    <div class="max-w-3xl mx-auto p-6 space-y-8">
-      <header class="mb-6">
-        <h1 class="text-3xl font-extrabold text-slate-800 tracking-tight">
-          Mini Tools Dashboard
-        </h1>
-        <p class="text-slate-500 mt-2">
-          A collection of fast, browser-based utilities for document and data
-          processing.
-        </p>
+    <div class="max-w-3xl mx-auto p-6 flex flex-col gap-6">
+      <header class="flex items-center justify-between gap-4">
+        <div class="dashboard-header-text">
+          <h1 class="text-2xl font-bold">Mini Tools</h1>
+          <p class="dashboard-subtitle text-sm mt-1">
+            Fast, privacy-focused utilities for documents and data — everything runs locally in your browser.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="btn btn-flat btn-pill"
+          onclick="toggleTheme()"
+          title="Toggle Dark/Light Theme"
+          aria-label="Toggle Dark/Light Theme"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+          </svg>
+        </button>
       </header>
 
       <main>
-        <ul class="space-y-6">
-          <li class="group">
-            <a
-              href="pdf-data-extractor.html"
-              class="text-xl font-bold text-blue-600 hover:text-blue-800 hover:underline block mb-1"
-            >
-              PDF Data Extractor
+        <section class="adw-group">
+          <div class="adw-group-title">PDF &amp; Data</div>
+          <div class="adw-card">
+            <a href="pdf-data-extractor.html" class="tool-link">
+              <div class="adw-row">
+                <div class="adw-row-content">
+                  <div class="adw-row-title">PDF Data Extractor</div>
+                  <div class="adw-row-subtitle">Extract structured data from GST, Income Tax, and Bank statements using predefined or custom regex parsers.</div>
+                </div>
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 opacity-50" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
+                </svg>
+              </div>
             </a>
-            <p class="text-slate-600 leading-relaxed">
-              Extract structured data from GST, Income Tax, and Bank statements
-              using predefined or custom regex parsers.
-            </p>
-          </li>
+            <a href="tabula-table-extractor.html" class="tool-link">
+              <div class="adw-row">
+                <div class="adw-row-content">
+                  <div class="adw-row-title">Tabula Table Extractor</div>
+                  <div class="adw-row-subtitle">Extract structured tables from searchable or scanned PDFs using Lattice (grid lines), Stream (whitespace), interactive cuts, and built-in OCR.</div>
+                </div>
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 opacity-50" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
+                </svg>
+              </div>
+            </a>
+            <a href="pdf-reorderer.html" class="tool-link">
+              <div class="adw-row">
+                <div class="adw-row-content">
+                  <div class="adw-row-title">PDF Reorderer &amp; Splitter</div>
+                  <div class="adw-row-subtitle">Reorder, split, or extract selected pages from a PDF. Drag thumbnails to rearrange, toggle pages for extraction, and export as a new PDF or individual images.</div>
+                </div>
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 opacity-50" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
+                </svg>
+              </div>
+            </a>
+          </div>
+        </section>
 
-          <li class="group">
-            <a
-              href="merge-excel.html"
-              class="text-xl font-bold text-blue-600 hover:text-blue-800 hover:underline block mb-1"
-            >
-              Excel Combiner &amp; Consolidator
+        <section class="adw-group">
+          <div class="adw-group-title">Spreadsheets &amp; Audit</div>
+          <div class="adw-card">
+            <a href="merge-excel.html" class="tool-link">
+              <div class="adw-row">
+                <div class="adw-row-content">
+                  <div class="adw-row-title">Excel Combiner &amp; Consolidator</div>
+                  <div class="adw-row-subtitle">Combine multiple Excel workbooks into separate tabs or consolidate matching rows from all sheets into a single table.</div>
+                </div>
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 opacity-50" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
+                </svg>
+              </div>
             </a>
-            <p class="text-slate-600 leading-relaxed">
-              Combine multiple Excel workbooks into separate tabs or consolidate
-              matching rows from all sheets into a single table.
-            </p>
-          </li>
+            <a href="bank-statement-screener.html" class="tool-link">
+              <div class="adw-row">
+                <div class="adw-row-content">
+                  <div class="adw-row-title">Bank Statement Cash-Flow &amp; Diversion Screener</div>
+                  <div class="adw-row-subtitle">Screen Excel/CSV bank statements for ASM &amp; Stock Audits using customizable rules (related parties, cash thresholds, round-tripping, bounces, end-use) and export multi-tab audit working papers.</div>
+                </div>
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 opacity-50" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
+                </svg>
+              </div>
+            </a>
+          </div>
+        </section>
 
-          <li class="group">
-            <a
-              href="ocr-pdf.html"
-              class="text-xl font-bold text-blue-600 hover:text-blue-800 hover:underline block mb-1"
-            >
-              PDF OCR & Overlay
+        <section class="adw-group">
+          <div class="adw-group-title">OCR</div>
+          <div class="adw-card">
+            <a href="ocr-pdf.html" class="tool-link">
+              <div class="adw-row">
+                <div class="adw-row-content">
+                  <div class="adw-row-title">PDF OCR &amp; Overlay</div>
+                  <div class="adw-row-subtitle">Convert scanned PDFs or images into searchable PDF files with invisible text overlays.</div>
+                </div>
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 opacity-50" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
+                </svg>
+              </div>
             </a>
-            <p class="text-slate-600 leading-relaxed">
-              Convert scanned PDFs or images into searchable PDF files with
-              invisible text overlays.
-            </p>
-          </li>
-        
-          <li class="group">
-            <a
-              href="tabula-table-extractor.html"
-              class="text-xl font-bold text-blue-600 hover:text-blue-800 hover:underline block mb-1"
-            >
-              Tabula Table Extractor
+            <a href="onnx-table-studio.html" class="tool-link">
+              <div class="adw-row">
+                <div class="adw-row-content">
+                  <div class="adw-row-title">OnnxTable Studio — ONNX OCR Workbench</div>
+                  <div class="adw-row-subtitle">In-browser ONNX OCR with Indra Tiny, Indra OCR, and PP-OCRv6 engines. Real-time table structure extraction, numeric validation, and export to HTML/Markdown/CSV/JSON — all client-side.</div>
+                </div>
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 opacity-50" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
+                </svg>
+              </div>
             </a>
-            <p class="text-slate-600 leading-relaxed">
-              Extract structured tables from searchable or scanned PDFs using
-              Lattice (grid lines), Stream (whitespace), interactive cuts, and
-              built-in OCR.
-            </p>
-          </li>
+          </div>
+        </section>
 
-          <li class="group">
-            <a
-              href="docx-templater.html"
-              class="text-xl font-bold text-blue-600 hover:text-blue-800 hover:underline block mb-1"
-            >
-              Docx Templater
+        <section class="adw-group">
+          <div class="adw-group-title">Documents &amp; Images</div>
+          <div class="adw-card">
+            <a href="docx-templater.html" class="tool-link">
+              <div class="adw-row">
+                <div class="adw-row-content">
+                  <div class="adw-row-title">Docx Templater</div>
+                  <div class="adw-row-subtitle">Generate Word documents from templates by filling in data markers.</div>
+                </div>
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 opacity-50" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
+                </svg>
+              </div>
             </a>
-            <p class="text-slate-600 leading-relaxed">
-              Generate Word documents from templates by filling in data markers.
-            </p>
-          </li>
+            <a href="image-alpha-overlay.html" class="tool-link">
+              <div class="adw-row">
+                <div class="adw-row-content">
+                  <div class="adw-row-title">Image Alpha Overlay</div>
+                  <div class="adw-row-subtitle">Overlay the alpha channel of one image on top of another.</div>
+                </div>
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 opacity-50" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
+                </svg>
+              </div>
+            </a>
+          </div>
+        </section>
 
-          <li class="group">
-            <a
-              href="bank-statement-screener.html"
-              class="text-xl font-bold text-blue-600 hover:text-blue-800 hover:underline block mb-1"
-            >
-              Bank Statement Cash-Flow &amp; Diversion Screener
+        <section class="adw-group">
+          <div class="adw-group-title">Design System</div>
+          <div class="adw-card">
+            <a href="libadwaita-showcase.html" class="tool-link">
+              <div class="adw-row">
+                <div class="adw-row-content">
+                  <div class="adw-row-title">Libadwaita Showcase</div>
+                  <div class="adw-row-subtitle">Interactive gallery built on the standalone <code>libadwaita.css</code> design system used across all tools.</div>
+                </div>
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 opacity-50" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" />
+                </svg>
+              </div>
             </a>
-            <p class="text-slate-600 leading-relaxed">
-              Screen Excel/CSV bank statements for ASM &amp; Stock Audits using customizable rules
-              (related parties, cash thresholds, round-tripping, bounces, end-use) and export
-              multi-tab audit working papers.
-            </p>
-          </li>
-          <li class="group">
-            <a
-              href="onnx-table-studio.html"
-              class="text-xl font-bold text-blue-800 hover:text-blue-800 hover:underline block mb-1"
-            >
-              OnnxTable Studio — ONNX OCR Workbench
-            </a>
-            <p class="text-slate-600 leading-relaxed">
-              In-browser ONNX OCR with Indra Tiny, Indra OCR, and PP-OCRv6
-              engines. Real-time table structure extraction, numeric validation,
-              and export to HTML/Markdown/CSV/JSON — all client-side.
-            </p>
-          </li>
-          <li class="group">
-            <a
-              href="pdf-reorderer.html"
-              class="text-xl font-bold text-blue-800 hover:text-blue-800 hover:underline block mb-1"
-            >
-              PDF Reorderer & Splitter
-            </a>
-            <p class="text-slate-600 leading-relaxed">
-              Reorder, split, or extract selected pages from a PDF. Drag thumbnails
-              to rearrange, toggle pages for extraction, and export as a new PDF
-              or individual images.
-            </p>
-          </li>
-
-          <li class="group">
-            <a
-              href="image-alpha-overlay.html"
-              class="text-xl font-bold text-blue-600 hover:text-blue-800 hover:underline block mb-1"
-            >
-              Image Alpha Overlay
-            </a>
-            <p class="text-slate-600 leading-relaxed">
-              Overlay the alpha channel of one image on top of another.
-            </p>
-          </li>
-
-          <li class="group">
-            <a
-              href="libadwaita-showcase.html"
-              class="text-xl font-bold text-blue-600 hover:text-blue-800 hover:underline block mb-1"
-            >
-              Libadwaita Showcase (New Library)
-            </a>
-            <p class="text-slate-600 leading-relaxed">
-              Showcase built on the new standalone <code>libadwaita.css</code>
-              library, designed to eventually replace the unified theme.
-            </p>
-          </li>
-        </ul>
+          </div>
+        </section>
       </main>
 
-      <footer
-        class="mt-12 pt-6 border-t border-slate-200 text-center text-slate-400 text-sm"
-      >
-        <p>
-          Built for privacy &amp; speed. All processing happens locally in your
-          browser.
-        </p>
+      <footer class="dashboard-subtitle text-sm">
+        Built for privacy &amp; speed. All processing happens locally in your browser.
       </footer>
     </div>
   </body>
