@@ -64,6 +64,7 @@
       loadSplitButton,
       shareSplitButton,
     } from "/components/action-components.js";
+    import { ICON_PATHS, renderIcon } from "/components/icons.js";
 
     function ShowcaseApp() {
       const [isExpanderOpen, setIsExpanderOpen] = useState(false);
@@ -845,6 +846,23 @@
                       pill: true,
                     })}
                   </div>
+                </div>
+
+                <!-- Vendored Lucide Icons Gallery -->
+                <div class="space-y-4">
+                  <div class="space-y-1 px-2">
+                    <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest">Icons (<code>/components/icons.js</code>)</h4>
+                    <p class="text-xs text-slate-500">
+                      ${Object.keys(ICON_PATHS).length} vendored Lucide SVG icons — zero external requests, theme-aware via <code>currentColor</code>.
+                    </p>
+                  </div>
+                  ${lwWrapBox(html`
+                    ${Object.keys(ICON_PATHS).map((name) => lwWrapBoxItem(
+                      renderIcon(name, 16),
+                      name,
+                      () => triggerBanner("info")
+                    ))}
+                  `)}
                 </div>
               </div>
             `))}

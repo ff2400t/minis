@@ -61,6 +61,10 @@ export function createViewportController(callbacks) {
   let currentWrapper = null;
   let currentCropBox = null;
   let currentCleanups = [];
+  let lastTapTime = 0;
+  let lastTapCutIdx = -1;
+  let didJustAddOrMoveCut = false;
+  const DOUBLE_TAP_MS = 320;
 
   function getEventCoords(e, wrapper) {
     const rect = wrapper.getBoundingClientRect();
@@ -328,23 +332,34 @@ export function createViewportController(callbacks) {
       if (e.touches.length !== 1) return;
       const touch = e.touches[0];
       touchStartCoords = { x: touch.clientX, y: touch.clientY };
-      touchLongPressTimer = setTimeout(() => {
-        // Long press: add a cut at this position
-        const rect = wrapper.getBoundingClientRect();
-        const cx = touch.clientX - rect.left;
-        const cy = touch.clientY - rect.top;
-        const vp = callbacks.getViewport();
-        if (!vp) return;
-        const { pageNum, mode, isEditCutsMode } = callbacks.getModeState();
-        const cuts = callbacks.getCuts(pageNum) || [];
-        if (mode !== 'stream' && cuts.length === 0) return;
-        const [pdfX] = vp.convertToPdfPoint(cx, cy);
-        const nextCuts = [...cuts, pdfX];
-        hoveredCutIdx = nextCuts.length - 1;
-        callbacks.onPreview(null, nextCuts, hoveredCutIdx);
-        callbacks.onCommitCuts(pageNum, nextCuts, 'add');
-      }, TOUCH_LONG_PRESS_MS);
+      didJustAddOrMoveCut = false;
+      const { isEditCutsMode } = callbacks.getModeState();
+      const prevHovered = hoveredCutIdx;
       handleDragStart(e, wrapper, currentCropBox);
+      if (dragAction !== 'none' || hoveredCutIdx !== prevHovered) {
+        didJustAddOrMoveCut = true;
+      }
+
+      // Only start long-press timer when NOT already in Cuts mode and NOT dragging a handle/cut
+      if (!isEditCutsMode && dragAction === 'createCrop') {
+        touchLongPressTimer = setTimeout(() => {
+          touchLongPressTimer = null;
+          const rect = wrapper.getBoundingClientRect();
+          const cx = touch.clientX - rect.left;
+          const cy = touch.clientY - rect.top;
+          const vp = callbacks.getViewport();
+          if (!vp) return;
+          const { pageNum, mode } = callbacks.getModeState();
+          const cuts = callbacks.getCuts(pageNum) || [];
+          if (mode !== 'stream' && cuts.length === 0) return;
+          const [pdfX] = vp.convertToPdfPoint(cx, cy);
+          const nextCuts = [...cuts, pdfX];
+          hoveredCutIdx = nextCuts.length - 1;
+          didJustAddOrMoveCut = true;
+          callbacks.onPreview(null, nextCuts, hoveredCutIdx);
+          callbacks.onCommitCuts(pageNum, nextCuts, 'add');
+        }, TOUCH_LONG_PRESS_MS);
+      }
     };
     const onTouchMove = (e) => {
       if (e.touches.length !== 1) return;
@@ -362,24 +377,33 @@ export function createViewportController(callbacks) {
     const onTouchEnd = (e) => {
       clearTimeout(touchLongPressTimer);
       touchLongPressTimer = null;
-      // Double-tap on a cut to remove it (touchscreen alternative to Alt+double-click)
-      if (e.changedTouches && e.changedTouches.length > 0) {
+      // Double-tap on an existing cut to remove it (never remove on the same tap that added/moved it)
+      if (!didJustAddOrMoveCut && e.changedTouches && e.changedTouches.length > 0) {
         const touch = e.changedTouches[0];
         const rect = wrapper.getBoundingClientRect();
         const cx = touch.clientX - rect.left;
-        const cy = touch.clientY - rect.top;
         const vp = callbacks.getViewport();
         if (vp && hoveredCutIdx !== -1) {
           const { pageNum: tpPageNum } = callbacks.getModeState();
           const cuts = callbacks.getCuts(tpPageNum) || [];
-          const [px] = vp.convertToViewportPoint(cuts[hoveredCutIdx], 0);
-          if (Math.abs(px - cx) < 20) {
-            // Double-tap on hovered cut → remove it
-            removeHoveredCut(e);
-            return;
+          const cutVal = cuts[hoveredCutIdx];
+          if (cutVal !== undefined) {
+            const [px] = vp.convertToViewportPoint(cutVal, 0);
+            if (Math.abs(px - cx) < 20) {
+              const now = Date.now();
+              if (lastTapCutIdx === hoveredCutIdx && now - lastTapTime <= DOUBLE_TAP_MS) {
+                lastTapTime = 0;
+                lastTapCutIdx = -1;
+                removeHoveredCut(e);
+                return;
+              }
+              lastTapTime = now;
+              lastTapCutIdx = hoveredCutIdx;
+            }
           }
         }
       }
+      didJustAddOrMoveCut = false;
       handleDragEnd(e, wrapper);
     };
     const onTouchCancel = () => {

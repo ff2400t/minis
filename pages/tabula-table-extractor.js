@@ -6,7 +6,33 @@ import {
   lwRow,
   lwSegmentedControl,
   lwStatusPage,
+  lwMenuButton,
+  lwMenuItem,
+  lwMenuSection,
+  lwMenuSeparator,
 } from "/components/libadwaita-ui.js";
+import {
+  copySplitButton,
+  downloadSplitButton,
+} from "/components/action-components.js";
+import {
+  iconFolderOpen,
+  iconTable,
+  iconFlaskConical,
+  iconSlidersHorizontal,
+  iconInfo,
+  iconCrop,
+  iconScissors,
+  iconScanText,
+  iconX,
+  iconRotateCcw,
+  iconLayers,
+  iconZoomIn,
+  iconZoomOut,
+  iconFileDown,
+  iconFileUp,
+  iconSave,
+} from "/components/icons.js";
 import { createViewportController } from "./tabula-viewport-controller.js";
 import {
   extractFilledRectsFromOpList,
@@ -285,12 +311,27 @@ class Store {
 const store = new Store(appReducer, initialState);
 
 // --- Toast Helper ---
+let _lastToastMsg = '';
+let _lastToastAt = 0;
 function showToast(msg, type = 'info') {
   const box = document.getElementById('toastBox');
   if (!box) return;
+  const now = Date.now();
+  if (msg === _lastToastMsg && now - _lastToastAt < 1000) return;
+  _lastToastMsg = msg;
+  _lastToastAt = now;
+
+  // Replace existing identical toast instead of stacking duplicates
+  const existing = Array.from(box.children).find((el) => el.dataset?.toastMsg === msg);
+  if (existing) existing.remove();
+
   const t = document.createElement('div');
   t.className = 'adw-toast';
-  t.innerHTML = `<span>${type === 'error' ? '⚠️' : 'ℹ️'}</span><span>${msg}</span>`;
+  t.dataset.toastMsg = msg;
+  const label = document.createElement('span');
+  label.textContent = msg;
+  t.appendChild(label);
+  if (type === 'error') t.style.borderLeft = '3px solid var(--adw-destructive-bg)';
   box.appendChild(t);
   setTimeout(() => {
     t.style.opacity = '0';
@@ -3094,8 +3135,9 @@ const Toolbar = (state, dispatch) => html`
   ${lwCard(html`
     <div class="tabula-toolbar">
       <div class="toolbar-left">
-        <label class="btn btn-primary btn-sm cursor-pointer" title="Open one or multiple PDF/Image files, or drop files anywhere">
-          <span>📂 Open PDF / Image</span>
+        <label class="btn btn-primary btn-sm cursor-pointer inline-flex items-center gap-1.5" title="Open one or multiple PDF/Image files, or drop files anywhere">
+          ${iconFolderOpen(15)}
+          <span>Open PDF / Image</span>
           <input
             type="file"
             multiple
@@ -3115,84 +3157,6 @@ const Toolbar = (state, dispatch) => html`
 
         ${lwSegmentedControl([
           {
-            label: "Lattice (Grid)",
-            active: state.mode === "lattice",
-            onClick: () => {
-              dispatch({ type: "SET_MODE", payload: "lattice", user: true });
-              runExtraction();
-            },
-          },
-          {
-            label: "Stream (Space)",
-            active: state.mode === "stream",
-            onClick: () => {
-              dispatch({ type: "SET_MODE", payload: "stream", user: true });
-              runExtraction();
-            },
-          },
-        ], "240px")}
-
-        ${lwSegmentedControl([
-          {
-            label: "Current Page",
-            active: state.scope === "page",
-            onClick: () => {
-              dispatch({ type: "SET_SCOPE", payload: "page" });
-              runExtraction();
-            },
-          },
-          {
-            label: "Full Doc",
-            active: state.scope === "file",
-            onClick: () => {
-              dispatch({ type: "SET_SCOPE", payload: "file" });
-              runExtraction();
-            },
-          },
-        ], "210px")}
-      </div>
-
-      <div class="toolbar-right">
-        <button
-          class="btn btn-secondary btn-sm"
-          title="Choose Sample Business Document"
-          @click=${() => dispatch({ type: "OPEN_MODAL", payload: "demos" })}
-        >
-          ⚡ Demos
-        </button>
-        <button
-          class="btn btn-secondary btn-sm"
-          title="Advanced Extraction & OCR Tuning"
-          @click=${() => dispatch({ type: "OPEN_MODAL", payload: "advanced" })}
-        >
-          ⚙️ Advanced
-        </button>
-        <button
-          class="btn btn-flat btn-sm"
-          title="Features & Help"
-          @click=${() => dispatch({ type: "OPEN_MODAL", payload: "info" })}
-        >
-          ℹ️ Help
-        </button>
-        <button
-          class="btn btn-success btn-sm"
-          @click=${() => runExtraction()}
-        >
-          Extract Table
-        </button>
-      </div>
-    </div>
-  `)}
-`;
-
-const UtilityPane = (state, dispatch) => html`
-  <div class="space-y-4">
-    ${lwGroup("Extraction Mode", lwCard(html`
-      ${lwRow(
-        "Algorithm",
-        state.mode === "lattice" ? "Vector grid lines" : "Whitespace gutters",
-        lwSegmentedControl([
-          {
             label: "Lattice",
             active: state.mode === "lattice",
             onClick: () => {
@@ -3208,14 +3172,11 @@ const UtilityPane = (state, dispatch) => html`
               runExtraction();
             },
           },
-        ], "140px")
-      )}
-      ${lwRow(
-        "Scope",
-        state.scope === "page" ? `Page ${state.currentPage} only` : `All ${state.numPages} pages`,
-        lwSegmentedControl([
+        ], "176px")}
+
+        ${lwSegmentedControl([
           {
-            label: "Page",
+            label: `Page ${state.currentPage}`,
             active: state.scope === "page",
             onClick: () => {
               dispatch({ type: "SET_SCOPE", payload: "page" });
@@ -3223,15 +3184,42 @@ const UtilityPane = (state, dispatch) => html`
             },
           },
           {
-            label: "All",
+            label: `All (${state.numPages})`,
             active: state.scope === "file",
             onClick: () => {
               dispatch({ type: "SET_SCOPE", payload: "file" });
               runExtraction();
             },
           },
-        ], "120px")
-      )}
+        ], "168px")}
+      </div>
+
+      <div class="toolbar-right">
+        ${lwMenuButton(
+          "More",
+          html`
+            ${lwMenuItem("Sample Documents", () => dispatch({ type: "OPEN_MODAL", payload: "demos" }), false, iconFlaskConical(15))}
+            ${lwMenuItem("Advanced Settings", () => dispatch({ type: "OPEN_MODAL", payload: "advanced" }), false, iconSlidersHorizontal(15))}
+            ${lwMenuSeparator()}
+            ${lwMenuItem("Help & Shortcuts", () => dispatch({ type: "OPEN_MODAL", payload: "info" }), false, iconInfo(15))}
+          `,
+          { placement: "bottom-end", buttonClass: "btn btn-secondary btn-sm" }
+        )}
+        <button
+          class="btn btn-success btn-sm inline-flex items-center gap-1.5"
+          @click=${() => runExtraction()}
+        >
+          ${iconTable(15)}
+          <span>Extract Table</span>
+        </button>
+      </div>
+    </div>
+  `)}
+`;
+
+const UtilityPane = (state, dispatch) => html`
+  <div class="space-y-4">
+    ${lwGroup("Extraction Options", lwCard(html`
       ${lwRow(
         "Prune Empty Cols",
         "Remove blank columns",
@@ -3316,8 +3304,9 @@ const UtilityPane = (state, dispatch) => html`
         "Global Template",
         (globalCropArea || globalColumnDividers) ? "Active across pages & batch" : "Not applied globally yet",
         html`
-          <button class="btn btn-secondary btn-sm" @click=${applyCurrentAsGlobal}>
-            Apply All
+          <button class="btn btn-secondary btn-sm inline-flex items-center gap-1.5" @click=${applyCurrentAsGlobal}>
+            ${iconSave(14)}
+            <span>Apply All</span>
           </button>
         `
       )}
@@ -3325,8 +3314,9 @@ const UtilityPane = (state, dispatch) => html`
         "Export Template",
         "Save crop box & column cuts as JSON",
         html`
-          <button class="btn btn-secondary btn-sm" @click=${exportTemplateJson}>
-            💾 Export
+          <button class="btn btn-secondary btn-sm inline-flex items-center gap-1.5" @click=${exportTemplateJson}>
+            ${iconFileDown(14)}
+            <span>Export</span>
           </button>
         `
       )}
@@ -3334,8 +3324,9 @@ const UtilityPane = (state, dispatch) => html`
         "Import Template",
         "Load saved JSON crop & cut config",
         html`
-          <label class="btn btn-secondary btn-sm cursor-pointer">
-            <span>📥 Import</span>
+          <label class="btn btn-secondary btn-sm cursor-pointer inline-flex items-center gap-1.5">
+            ${iconFileUp(14)}
+            <span>Import</span>
             <input
               type="file"
               accept=".json,application/json"
@@ -3409,7 +3400,7 @@ const OcrBanner = (progress) => {
   return html`
     <div class="ocr-banner">
       <div class="flex justify-between font-semibold">
-        <span>🔍 ${progress.text}</span>
+        <span>${progress.text}</span>
         <span>${progress.pct}%</span>
       </div>
       <div class="ocr-bar-bg">
@@ -3428,11 +3419,37 @@ const DocumentViewport = (state, dispatch) => {
   const isPageOverridden = !!pageOverrideFlags[state.currentPage];
   const hasGlobalTemplate = !!(globalColumnDividers || globalCropArea);
 
+  const canvasToolsMenu = html`
+    ${lwMenuSection("Text Recognition", html`
+      ${lwMenuItem(state.ocrActive ? "Re-run OCR" : "Run OCR (Scanned Page)", () => runOcrEngine(), false, iconScanText(15))}
+      ${state.ocrActive ? lwMenuItem("Clear OCR Data", () => {
+        rawPageTextItems = null;
+        dispatch({ type: "CLEAR_OCR" });
+        showToast("Reverted to native PDF text layer.");
+        renderPage(state.currentPage);
+      }, false, iconX(15)) : ""}
+    `)}
+    ${lwMenuSeparator()}
+    ${lwMenuSection("Region & Cuts", html`
+      ${lwMenuItem("Manual Bounds…", () => dispatch({ type: "OPEN_MODAL", payload: "manualBounds" }), false, iconCrop(15))}
+      ${lwMenuItem("Reset Crop Area", () => {
+        delete pageCropAreas[state.currentPage];
+        updateCropBoxVisual();
+        runExtraction();
+      }, false, iconRotateCcw(15))}
+    `)}
+    ${lwMenuSeparator()}
+    ${lwMenuSection("Template", html`
+      ${lwMenuItem("Apply to All Pages", applyCurrentAsGlobal, false, iconLayers(15))}
+      ${isPageOverridden ? lwMenuItem("Revert Page to Template", resetCurrentPageToGlobal, false, iconRotateCcw(15)) : ""}
+    `)}
+  `;
+
   return lwCard(html`
     <div class="panel-card">
       <div class="card-panel-header">
         <div class="panel-title">
-          <span>📄 Document Viewport</span>
+          <span>Document Viewport</span>
           ${state.ocrActive ? html`<span class="value-badge value-badge-warn">OCR</span>` : ""}
           ${isPageOverridden ? html`
             <span class="value-badge value-badge-warn" title="This page has customized column cuts or crop box differing from template">Page Override</span>
@@ -3443,7 +3460,7 @@ const DocumentViewport = (state, dispatch) => {
 
         <div class="flex items-center gap-1.5 flex-wrap">
           <div class="flex items-center gap-1 text-xs">
-            <span style="color: var(--text-muted);">Page:</span>
+            <span style="color: var(--text-muted);">Page</span>
             <select
               style="padding: 3px 8px; font-size: 0.78rem;"
               .value=${state.currentPage}
@@ -3459,7 +3476,7 @@ const DocumentViewport = (state, dispatch) => {
 
           <div class="segmented-control" style="width: auto;">
             <button
-              class="segmented-button"
+              class="segmented-button inline-flex items-center justify-center"
               style="padding: 3px 8px; font-size: 0.78rem;"
               title="Zoom Out"
               @click=${() => {
@@ -3467,12 +3484,12 @@ const DocumentViewport = (state, dispatch) => {
                 dispatch({ type: "SET_SCALE", payload: next });
                 renderPage(state.currentPage);
               }}
-            >-</button>
+            >${iconZoomOut(14)}</button>
             <span style="padding: 3px 6px; font-size: 0.75rem; color: var(--text-muted); display: inline-flex; align-items: center;">
               ${Math.round(state.scale * 100)}%
             </span>
             <button
-              class="segmented-button"
+              class="segmented-button inline-flex items-center justify-center"
               style="padding: 3px 8px; font-size: 0.78rem;"
               title="Zoom In"
               @click=${() => {
@@ -3480,11 +3497,11 @@ const DocumentViewport = (state, dispatch) => {
                 dispatch({ type: "SET_SCALE", payload: next });
                 renderPage(state.currentPage);
               }}
-            >+</button>
+            >${iconZoomIn(14)}</button>
           </div>
 
           <button
-            class="btn btn-secondary btn-sm"
+            class="btn btn-secondary btn-sm inline-flex items-center gap-1.5"
             title="Auto-detect table bounding box on this page"
             @click=${() => {
               pageCropAreas[state.currentPage] = autoDetectTableArea(rawPageTextItems);
@@ -3492,10 +3509,11 @@ const DocumentViewport = (state, dispatch) => {
               runExtraction();
             }}
           >
-            Auto Crop
+            ${iconCrop(14)}
+            <span>Auto Crop</span>
           </button>
           <button
-            class="btn btn-sm ${state.isEditCutsMode ? "btn-warning" : "btn-secondary"}"
+            class="btn btn-sm inline-flex items-center gap-1.5 ${state.isEditCutsMode ? "btn-warning" : "btn-secondary"}"
             title="Click on table to add a vertical divider, drag to move, right-click/double-click to delete"
             @click=${() => {
               const next = !state.isEditCutsMode;
@@ -3504,92 +3522,14 @@ const DocumentViewport = (state, dispatch) => {
               drawDebugOverlay();
             }}
           >
-            ✂️ Cuts
+            ${iconScissors(14)}
+            <span>${state.isEditCutsMode ? "Cuts: ON" : "Cuts"}</span>
           </button>
 
-          <button
-            class="btn btn-sm ${hasGlobalTemplate ? "btn-primary" : "btn-secondary"}"
-            title="Apply this page's column cuts & table crop to ALL pages in document"
-            @click=${applyCurrentAsGlobal}
-          >
-            📋 Apply All
-          </button>
-
-          <button
-            class="btn btn-secondary btn-sm"
-            title="Export current crop & column cuts as reusable JSON template"
-            @click=${exportTemplateJson}
-          >
-            💾 JSON
-          </button>
-
-          <label
-            class="btn btn-secondary btn-sm cursor-pointer"
-            title="Import crop & column cuts from JSON template"
-          >
-            <span>📥 JSON</span>
-            <input
-              type="file"
-              accept=".json,application/json"
-              style="display: none;"
-              @change=${(e) => {
-                const f = e.target.files && e.target.files[0];
-                if (f) importTemplateFile(f);
-                e.target.value = "";
-              }}
-            />
-          </label>
-
-          ${isPageOverridden ? html`
-            <button
-              class="btn btn-flat btn-sm"
-              title="Revert this page back to the all-pages template"
-              @click=${resetCurrentPageToGlobal}
-            >
-              ↩ Revert
-            </button>
-          ` : ""}
-
-          <button
-            class="btn btn-sm ${state.ocrActive ? "btn-primary" : "btn-secondary"}"
-            title="${state.ocrActive ? "Re-run OCR text recognition" : "OCR Fallback for scanned pages"}"
-            @click=${() => runOcrEngine()}
-          >
-            🔍 ${state.ocrActive ? "Re-OCR" : "OCR"}
-          </button>
-          ${state.ocrActive ? html`
-            <button
-              class="btn btn-flat btn-sm"
-              title="Clear OCR data and revert to native PDF text"
-              @click=${() => {
-                rawPageTextItems = null;
-                dispatch({ type: "CLEAR_OCR" });
-                showToast("Reverted to native PDF text layer.");
-                renderPage(state.currentPage);
-              }}
-            >
-              ✖ Clear OCR
-            </button>
-          ` : ""}
-
-          <button
-            class="btn btn-secondary btn-sm"
-            title="Set exact PDF coordinates"
-            @click=${() => dispatch({ type: "OPEN_MODAL", payload: "manualBounds" })}
-          >
-            Bounds
-          </button>
-          <button
-            class="btn btn-flat btn-sm"
-            title="Clear table area on this page"
-            @click=${() => {
-              delete pageCropAreas[state.currentPage];
-              updateCropBoxVisual();
-              runExtraction();
-            }}
-          >
-            Reset
-          </button>
+          ${lwMenuButton("Tools", canvasToolsMenu, {
+            placement: "bottom-end",
+            buttonClass: "btn btn-secondary btn-sm",
+          })}
         </div>
       </div>
 
@@ -3629,14 +3569,15 @@ const ExtractedTablePanel = (state, dispatch) => {
   const numCols = hasData && data[0] ? data[0].length : 0;
   const visibleData = data.slice(0, state.visibleRowsLimit);
   const baseName = (state.fileName || "table").replace(/\.[^/.]+$/, "");
-  const downloadNameXlsx = `${baseName}_${state.scope === "page" ? `page${state.currentPage}` : "full_document"}.xlsx`;
-  const downloadNameCsv = `${baseName}_${state.scope === "page" ? `page${state.currentPage}` : "full_document"}.csv`;
+  const scopeSuffix = state.scope === "page" ? `page${state.currentPage}` : "full_document";
+  const downloadBaseName = `${baseName}_${scopeSuffix}`;
+  const downloadLabel = state.scope === "page" ? `Download (P${state.currentPage})` : "Download (All)";
 
   return lwCard(html`
     <div class="panel-card">
       <div class="card-panel-header">
         <div class="panel-title flex-wrap">
-          <span>📋 Extracted Data</span>
+          <span>Extracted Data</span>
           ${hasData ? html`
             <span class="value-badge">
               ${totalRows} Rows × ${numCols} Cols
@@ -3646,78 +3587,36 @@ const ExtractedTablePanel = (state, dispatch) => {
             <div class="flex gap-1">
               ${state.colTypes.map((type, idx) => html`
                 <span class="value-badge" style="font-size: 0.65rem; padding: 1px 6px;" title="Column ${idx + 1}: ${type}">
-                  ${type === 'currency' ? '💰' : type === 'date' ? '📅' : type === 'integer' ? '#' : type === 'number' ? '1.5' : 'A'}
+                  ${type === 'currency' ? '$' : type === 'date' ? 'Date' : type === 'integer' ? '#' : type === 'number' ? '1.5' : 'A'}
                 </span>
               `)}
             </div>
           ` : ""}
-          ${lwSegmentedControl([
-            {
-              label: `Page ${state.currentPage}`,
-              active: state.scope === "page",
-              onClick: () => {
-                dispatch({ type: "SET_SCOPE", payload: "page" });
-                runExtraction();
-              },
-            },
-            {
-              label: `All (${state.numPages})`,
-              active: state.scope === "file",
-              onClick: () => {
-                dispatch({ type: "SET_SCOPE", payload: "file" });
-                runExtraction();
-              },
-            },
-          ], "160px")}
         </div>
 
-        <div class="flex items-center gap-1.5 flex-wrap">
-          <button
-            class="btn btn-secondary btn-sm"
-            ?disabled=${!hasData}
-            @click=${() => exportJson(data)}
-            title="Copy as JSON"
-          >
-            JSON
-          </button>
-          <button
-            class="btn btn-secondary btn-sm"
-            ?disabled=${!hasData}
-            @click=${() => exportTsv(data)}
-            title="Copy as TSV (Excel paste ready)"
-          >
-            TSV
-          </button>
-          <button
-            class="btn btn-secondary btn-sm"
-            ?disabled=${!hasData}
-            @click=${() => exportCsv(data, false)}
-            title="Copy as CSV"
-          >
-            CSV
-          </button>
-          <button
-            class="btn btn-primary btn-sm"
-            ?disabled=${!hasData}
-            @click=${() => exportXlsx(data, downloadNameXlsx)}
-            title="Download Excel spreadsheet"
-          >
-            ${state.scope === "page" ? `Excel (P${state.currentPage})` : "Excel (All)"}
-          </button>
-          <button
-            class="btn btn-secondary btn-sm"
-            ?disabled=${!hasData}
-            @click=${() => exportCsv(data, true, downloadNameCsv)}
-            title="Download CSV file"
-          >
-            ${state.scope === "page" ? `CSV (P${state.currentPage})` : "CSV (All)"}
-          </button>
+        <div class="flex items-center gap-2 flex-wrap">
+          ${copySplitButton(data, {
+            label: "Copy",
+            defaultFormat: "tsv",
+            formats: ["tsv", "csv", "json"],
+            variant: "secondary",
+            disabled: !hasData,
+          })}
+          ${downloadSplitButton(data, {
+            label: downloadLabel,
+            filename: downloadBaseName,
+            sheetName: scopeSuffix,
+            defaultFormat: "xlsx",
+            formats: ["xlsx", "csv", "tsv", "json"],
+            variant: "primary",
+            disabled: !hasData,
+          })}
         </div>
       </div>
 
       <div class="table-viewport">
         ${!hasData ? lwStatusPage(
-          "📊",
+          "",
           "No Table Extracted Yet",
           "Click Extract Table, drag a selection box on the PDF, or switch between Lattice & Stream modes.",
           html`
@@ -3775,7 +3674,7 @@ const InfoModal = (dispatch) => html`
   <div class="modal-backdrop" @click=${(e) => { if (e.target.classList.contains("modal-backdrop")) dispatch({ type: "CLOSE_MODAL" }); }}>
     <div class="adw-modal" style="max-width: 700px;">
       <div class="modal-header">
-        <h3>📊 About Tabula Table Extractor</h3>
+        <h3>About Tabula Table Extractor</h3>
         <button class="btn btn-flat btn-sm" @click=${() => dispatch({ type: "CLOSE_MODAL" })}>✕</button>
       </div>
       <div class="modal-body" style="font-size: 0.85rem;">
@@ -3784,15 +3683,15 @@ const InfoModal = (dispatch) => html`
         </p>
 
         ${lwGroup("Capabilities", lwCard(html`
-          ${lwRow("⚡ Lattice Extraction", "Detects physical vector lines and ruling borders inside the PDF to form an exact grid matrix.")}
-          ${lwRow("🌊 Stream Extraction", "Uses whitespace gutter detection to split multi-column text streams without ruling lines.")}
-          ${lwRow("📑 Multi-Page Recognition", "Extract tables across all pages with automatic column alignment and header deduplication.")}
-          ${lwRow("🔍 Built-in Tesseract OCR", "Extracts data from scanned or rasterized image PDFs with image preprocessing.")}
-          ${lwRow("✂️ Interactive ROI & Cuts", "Drag to select a region of interest. In Stream mode, use Cuts to add, move, or delete column dividers.")}
-          ${lwRow("💾 Direct Excel & CSV Export", "Export instantly to .xlsx via SheetJS, copy as JSON/TSV/CSV, or download raw files.")}
+          ${lwRow("Lattice Extraction", "Detects physical vector lines and ruling borders inside the PDF to form an exact grid matrix.")}
+          ${lwRow("Stream Extraction", "Uses whitespace gutter detection to split multi-column text streams without ruling lines.")}
+          ${lwRow("Multi-Page Recognition", "Extract tables across all pages with automatic column alignment and header deduplication.")}
+          ${lwRow("Built-in Tesseract OCR", "Extracts data from scanned or rasterized image PDFs with image preprocessing.")}
+          ${lwRow("Interactive ROI & Cuts", "Drag to select a region of interest. In Stream mode, use Cuts to add, move, or delete column dividers.")}
+          ${lwRow("Direct Excel & CSV Export", "Export instantly to .xlsx via SheetJS, copy as JSON/TSV/CSV, or download raw files.")}
         `))}
 
-        ${lwGroup("⌨️ Keyboard Shortcuts (PC)", lwCard(html`
+        ${lwGroup("Keyboard Shortcuts (PC)", lwCard(html`
           <div class="p-4 grid grid-cols-2 gap-3">
             <div>
               <strong class="block text-xs mb-1" style="color: var(--text-muted);">Cuts Mode</strong>

@@ -4,6 +4,18 @@ import { copyToClipboard, downloadBlob } from "/utils/browser-utils.js";
 import { stripExtension, matrixToCsv, matrixToTsv } from "/utils/table-utils.js";
 import { exportSheetsToXlsx } from "/utils/xlsx-utils.js";
 import { lwSplitButton, lwMenuItem, lwToast } from "/components/libadwaita-ui.js";
+import {
+  renderIcon,
+  iconCopy,
+  iconDownload,
+  iconUpload,
+  iconClipboardPaste,
+  iconFlaskConical,
+  iconPrinter,
+  iconShare2,
+  iconLink,
+  iconFileText,
+} from "/components/icons.js";
 
 /* ========================================================================== */
 /*  Shared Action Components                                                  */
@@ -82,10 +94,10 @@ export function showToast(message, type = "success", duration = 2600) {
  * @type {Record<string, {label: string, hint: string, icon: string | null}>}
  */
 export const COPY_FORMAT_META = {
-  plain: { label: "Plain Text", hint: "Raw text, one row per line", icon: null },
-  csv:   { label: "CSV", hint: "Comma-separated (RFC 4180)", icon: null },
-  tsv:   { label: "TSV", hint: "Tab-separated, ready for Excel/Sheets paste", icon: null },
-  json:  { label: "JSON", hint: "Structured JSON (2-space indent)", icon: null },
+  plain: { label: "Plain Text", hint: "Raw text, one row per line", icon: "file-text" },
+  csv:   { label: "CSV", hint: "Comma-separated (RFC 4180)", icon: "file-spreadsheet" },
+  tsv:   { label: "TSV", hint: "Tab-separated, ready for Excel/Sheets paste", icon: "table" },
+  json:  { label: "JSON", hint: "Structured JSON (2-space indent)", icon: "braces" },
 };
 
 /**
@@ -93,11 +105,11 @@ export const COPY_FORMAT_META = {
  * @type {Record<string, {label: string, hint: string, ext: string, mime: string, icon: string | null}>}
  */
 export const DOWNLOAD_FORMAT_META = {
-  csv:  { label: "CSV", hint: "Comma-separated (.csv)", ext: "csv", mime: "text/csv;charset=utf-8", icon: null },
-  tsv:  { label: "TSV", hint: "Tab-separated (.tsv)", ext: "tsv", mime: "text/tab-separated-values;charset=utf-8", icon: null },
-  json: { label: "JSON", hint: "Structured JSON (.json)", ext: "json", mime: "application/json;charset=utf-8", icon: null },
-  txt:  { label: "Plain Text", hint: "Raw text (.txt)", ext: "txt", mime: "text/plain;charset=utf-8", icon: null },
-  xlsx: { label: "Excel", hint: "Spreadsheet workbook (.xlsx)", ext: "xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", icon: null },
+  csv:  { label: "CSV", hint: "Comma-separated (.csv)", ext: "csv", mime: "text/csv;charset=utf-8", icon: "file-spreadsheet" },
+  tsv:  { label: "TSV", hint: "Tab-separated (.tsv)", ext: "tsv", mime: "text/tab-separated-values;charset=utf-8", icon: "table" },
+  json: { label: "JSON", hint: "Structured JSON (.json)", ext: "json", mime: "application/json;charset=utf-8", icon: "braces" },
+  txt:  { label: "Plain Text", hint: "Raw text (.txt)", ext: "txt", mime: "text/plain;charset=utf-8", icon: "file-text" },
+  xlsx: { label: "Excel", hint: "Spreadsheet workbook (.xlsx)", ext: "xlsx", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", icon: "file-spreadsheet" },
 };
 
 /**
@@ -257,7 +269,7 @@ export const copySplitButton = virtual((data, {
   disabled = false,
   pill = false,
   variant = "primary",
-  icon = null,
+  icon = iconCopy(15),
   placement = "bottom-end",
   offsetDistance = 4,
   toast = true,
@@ -282,7 +294,7 @@ export const copySplitButton = virtual((data, {
         `${meta.label} — ${meta.hint}`,
         () => handleCopy(f),
         disabled,
-        meta.icon,
+        meta.icon ? renderIcon(meta.icon, 15) : null,
       );
     })}
   `;
@@ -330,7 +342,7 @@ export const downloadSplitButton = virtual((data, {
   disabled = false,
   pill = false,
   variant = "primary",
-  icon = null,
+  icon = iconDownload(15),
   placement = "bottom-end",
   offsetDistance = 4,
   toast = true,
@@ -358,7 +370,7 @@ export const downloadSplitButton = virtual((data, {
         `${meta.label} — ${meta.hint}`,
         () => handleDownload(f),
         disabled,
-        meta.icon,
+        meta.icon ? renderIcon(meta.icon, 15) : null,
       );
     })}
   `;
@@ -405,7 +417,7 @@ export const loadSplitButton = virtual(({
   disabled = false,
   pill = false,
   variant = "secondary",
-  icon = null,
+  icon = iconUpload(15),
   placement = "bottom-end",
   offsetDistance = 4,
   toast = true,
@@ -464,9 +476,9 @@ export const loadSplitButton = virtual(({
   };
 
   const menuItems = html`
-    ${onPaste ? lwMenuItem("Paste from Clipboard — CSV, TSV, JSON, or text", handlePaste, disabled) : ""}
-    ${onFile ? lwMenuItem("Upload File — Pick from device", triggerFilePicker, disabled) : ""}
-    ${onSample ? lwMenuItem(`${sampleLabel} — Try with example data`, handleSample, disabled) : ""}
+    ${onPaste ? lwMenuItem("Paste from Clipboard — CSV, TSV, JSON, or text", handlePaste, disabled, iconClipboardPaste(15)) : ""}
+    ${onFile ? lwMenuItem("Upload File — Pick from device", triggerFilePicker, disabled, iconUpload(15)) : ""}
+    ${onSample ? lwMenuItem(`${sampleLabel} — Try with example data`, handleSample, disabled, iconFlaskConical(15)) : ""}
   `;
 
   return lwSplitButton(label, () => runAction(resolvedDefault), menuItems, {
@@ -512,7 +524,7 @@ export const shareSplitButton = virtual(({
   disabled = false,
   pill = false,
   variant = "secondary",
-  icon = null,
+  icon = iconPrinter(15),
   placement = "bottom-end",
   offsetDistance = 4,
   toast = true,
@@ -593,10 +605,10 @@ export const shareSplitButton = virtual(({
   };
 
   const menuItems = html`
-    ${lwMenuItem("Print / Save as PDF — Open print dialog", handlePrint, disabled)}
-    ${lwMenuItem("Share — System share sheet or copy fallback", handleShare, disabled)}
-    ${lwMenuItem("Copy Link — Copy page URL", handleCopyLink, disabled)}
-    ${text ? lwMenuItem("Copy Text — Copy summary text", handleCopyText, disabled) : ""}
+    ${lwMenuItem("Print / Save as PDF — Open print dialog", handlePrint, disabled, iconPrinter(15))}
+    ${lwMenuItem("Share — System share sheet or copy fallback", handleShare, disabled, iconShare2(15))}
+    ${lwMenuItem("Copy Link — Copy page URL", handleCopyLink, disabled, iconLink(15))}
+    ${text ? lwMenuItem("Copy Text — Copy summary text", handleCopyText, disabled, iconFileText(15)) : ""}
   `;
 
   return lwSplitButton(label, () => runAction(defaultAction), menuItems, {
