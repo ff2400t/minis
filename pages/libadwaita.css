@@ -942,32 +942,46 @@ select:focus {
 
 /* ========================================================================
    Libadwaita Segmented Control
+   Consolidated with .lw-segmented-* below (legacy .segmented-* kept for
+   tabula-table-extractor.js).
    ======================================================================== */
-.segmented-control {
+.segmented-control,
+.lw-segmented-control {
   display: flex;
-  background-color: color-mix(in srgb, currentColor 6%, transparent);
-  border-radius: var(--radius);
+  background-color: color-mix(in srgb, currentColor 5%, transparent);
+  border-radius: var(--radius-lg);
   padding: 3px;
   gap: 2px;
 }
 
-.segmented-button {
+.segmented-button,
+.lw-segmented-button {
   flex: 1;
+  min-width: 0;
   border: none;
   background: none;
   padding: 6px 12px;
   font-size: 0.85rem;
   font-weight: 600;
-  border-radius: calc(var(--radius) - 1px);
+  line-height: 1.25;
+  text-align: center;
+  border-radius: var(--radius);
   cursor: pointer;
   transition: all 0.2s ease;
   color: var(--text-muted);
-  overflow-wrap: break-word;
   white-space: normal;
+  overflow-wrap: break-word;
 }
 
-.segmented-button.active {
-  background-color: #ffffff;
+.segmented-button:hover,
+.lw-segmented-button:hover {
+  color: var(--adw-window-fg);
+  background-color: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.segmented-button.active,
+.lw-segmented-button.active {
+  background-color: var(--adw-view-bg);
   color: var(--adw-window-fg);
   box-shadow: var(--shadow-sm);
 }
@@ -1996,43 +2010,7 @@ select:focus {
   }
 }
 
-/* ========================================================================
-   Libadwaita Segmented Control (matches pdf-data-extractor adwSegmentedControl)
-   Pill-shaped toggle group for tab switching / mode selection
-   ======================================================================== */
-.lw-segmented-control {
-  display: flex;
-  background-color: color-mix(in srgb, currentColor 5%, transparent);
-  border-radius: var(--radius-lg);
-  padding: 3px;
-  gap: 2px;
-  overflow-x: auto;
-}
-
-.lw-segmented-button {
-  flex: 1;
-  border: none;
-  background: none;
-  padding: 6px 12px;
-  font-size: 0.85rem;
-  font-weight: 600;
-  border-radius: var(--radius);
-  cursor: pointer;
-  transition: all 0.2s ease;
-  color: var(--text-muted);
-  white-space: nowrap;
-}
-
-.lw-segmented-button:hover {
-  color: var(--adw-window-fg);
-  background-color: color-mix(in srgb, currentColor 6%, transparent);
-}
-
-.lw-segmented-button.active {
-  background-color: var(--adw-view-bg);
-  color: var(--adw-window-fg);
-  box-shadow: var(--shadow-sm);
-}
+/* Segmented Control styles are consolidated above with legacy .segmented-* selectors. */
 
 /* ========================================================================
    Libadwaita Boxed List (GNOME BoxedList / AdwPreferencesRow style)

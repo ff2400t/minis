@@ -58,6 +58,12 @@
       lwWrapBox,
       lwWrapBoxItem,
     } from "/components/libadwaita-ui.js";
+    import {
+      copySplitButton,
+      downloadSplitButton,
+      loadSplitButton,
+      shareSplitButton,
+    } from "/components/action-components.js";
 
     function ShowcaseApp() {
       const [isExpanderOpen, setIsExpanderOpen] = useState(false);
@@ -101,10 +107,10 @@
 
       /* Path bar state */
       const allPathSegments = [
-        { label: "Home", icon: "🏠" },
-        { label: "Audits", icon: "📁" },
-        { label: "FY 2025-26", icon: "📅" },
-        { label: "Stock Reports", icon: "📊" },
+        { label: "Home" },
+        { label: "Audits" },
+        { label: "FY 2025-26" },
+        { label: "Stock Reports" },
       ];
       const [pathDepth, setPathDepth] = useState(4);
 
@@ -144,10 +150,10 @@
       };
 
       const splitViewItems = [
-        { id: "inbox", label: "Inbox", icon: "📥", badge: 4 },
-        { id: "starred", label: "Starred", icon: "⭐" },
-        { id: "drafts", label: "Drafts", icon: "📝", badge: 2 },
-        { id: "archive", label: "Archive", icon: "🗄️" },
+        { id: "inbox", label: "Inbox", badge: 4 },
+        { id: "starred", label: "Starred" },
+        { id: "drafts", label: "Drafts", badge: 2 },
+        { id: "archive", label: "Archive" },
       ];
 
       const splitViewDetails = {
@@ -178,9 +184,9 @@
             title: "Preferences",
             content: html`
               <div class="adw-card">
-                ${lwNavigationRow("Account", "Profile, workspace & sync", () => pushPage("account"), "👤", "Verified")}
-                ${lwNavigationRow("Privacy & Security", "Local-only processing & keys", () => pushPage("privacy"), "🔒")}
-                ${lwNavigationRow("Keyboard Shortcuts", "Navigation & action bindings", () => pushPage("shortcuts"), "⌨️", 12)}
+                ${lwNavigationRow("Account", "Profile, workspace & sync", () => pushPage("account"), null, "Verified")}
+                ${lwNavigationRow("Privacy & Security", "Local-only processing & keys", () => pushPage("privacy"))}
+                ${lwNavigationRow("Keyboard Shortcuts", "Navigation & action bindings", () => pushPage("shortcuts"), null, 12)}
               </div>
             `,
           },
@@ -190,7 +196,7 @@
               <div class="space-y-4">
                 <p class="text-sm text-slate-500">Signed in locally. All documents stay in your browser.</p>
                 <div class="adw-card">
-                  ${lwNavigationRow("Sync Preferences", "Configure local storage retention", () => pushPage("sync"), "🔄")}
+                  ${lwNavigationRow("Sync Preferences", "Configure local storage retention", () => pushPage("sync"))}
                 </div>
               </div>
             `,
@@ -227,9 +233,9 @@
       };
 
       const viewSwitcherOptions = [
-        { label: "Browse", icon: "🧭", onClick: () => setViewSwitcherValue("Browse") },
-        { label: "Recent", icon: "🕒", onClick: () => setViewSwitcherValue("Recent") },
-        { label: "Alerts", icon: "🔔", badge: 3, onClick: () => setViewSwitcherValue("Alerts") },
+        { label: "Browse", onClick: () => setViewSwitcherValue("Browse") },
+        { label: "Recent", onClick: () => setViewSwitcherValue("Recent") },
+        { label: "Alerts", badge: 3, onClick: () => setViewSwitcherValue("Alerts") },
       ];
 
       return html`
@@ -408,10 +414,10 @@
               <div class="p-4 flex flex-col md:flex-row gap-6 items-start">
                 ${lwSidebar(
                   [
-                    { id: "dashboard", label: "Dashboard", icon: "📊", selected: sidebarId === "dashboard", onClick: () => setSidebarId("dashboard") },
-                    { id: "files", label: "Documents", icon: "📄", badge: 12, selected: sidebarId === "files", onClick: () => setSidebarId("files") },
-                    { id: "checks", label: "Audit Checks", icon: "✅", badge: 3, selected: sidebarId === "checks", onClick: () => setSidebarId("checks") },
-                    { id: "settings", label: "Settings", icon: "⚙️", selected: sidebarId === "settings", onClick: () => setSidebarId("settings") },
+                    { id: "dashboard", label: "Dashboard", selected: sidebarId === "dashboard", onClick: () => setSidebarId("dashboard") },
+                    { id: "files", label: "Documents", badge: 12, selected: sidebarId === "files", onClick: () => setSidebarId("files") },
+                    { id: "checks", label: "Audit Checks", badge: 3, selected: sidebarId === "checks", onClick: () => setSidebarId("checks") },
+                    { id: "settings", label: "Settings", selected: sidebarId === "settings", onClick: () => setSidebarId("settings") },
                   ],
                   "Navigation",
                   html`<span>Active: <strong>${sidebarId}</strong></span>`
@@ -450,21 +456,18 @@
                 ${lwCarousel([
                   html`
                     <div class="space-y-2 text-center">
-                      <div class="text-3xl">🧭</div>
                       <h4 class="text-lg font-bold">Adaptive Navigation</h4>
                       <p class="text-sm text-slate-500">Use Split View, Navigation View, and View Switchers together.</p>
                     </div>
                   `,
                   html`
                     <div class="space-y-2 text-center">
-                      <div class="text-3xl">🔒</div>
                       <h4 class="text-lg font-bold">100% Client-Side</h4>
                       <p class="text-sm text-slate-500">Zero build steps, pure ES modules, and complete data privacy.</p>
                     </div>
                   `,
                   html`
                     <div class="space-y-2 text-center">
-                      <div class="text-3xl">🎨</div>
                       <h4 class="text-lg font-bold">GNOME HIG Tokens</h4>
                       <p class="text-sm text-slate-500">Automatic light and dark themes powered by Libadwaita CSS variables.</p>
                     </div>
@@ -521,28 +524,24 @@
                   {
                     title: "Documents",
                     subtitle: "My personal documents",
-                    icon: "📄",
                     selected: boxedSelected === "Documents",
                     onClick: () => setBoxedSelected("Documents"),
                   },
                   {
                     title: "Images",
                     subtitle: "Photos and screenshots",
-                    icon: "🖼️",
                     selected: boxedSelected === "Images",
                     onClick: () => setBoxedSelected("Images"),
                   },
                   {
                     title: "Music",
                     subtitle: "Audio files and playlists",
-                    icon: "🎵",
                     selected: boxedSelected === "Music",
                     onClick: () => setBoxedSelected("Music"),
                   },
                   {
                     title: "Videos",
                     subtitle: "Movie clips and recordings",
-                    icon: "🎬",
                     selected: boxedSelected === "Videos",
                     onClick: () => setBoxedSelected("Videos"),
                   },
@@ -589,7 +588,7 @@
             <!-- Status Page -->
             ${lwGroup("Status Layouts", lwCard(html`
               ${lwStatusPage(
-                "✨",
+                "",
                 "Status Page Example",
                 "Use this for empty states, successful completions, or landing pages.",
                 html`<button class="btn btn-secondary px-8" @click="${() => triggerBanner('info')}">Refresh State</button>`
@@ -677,12 +676,12 @@
               <div class="p-6 space-y-4">
                 <p class="text-sm text-slate-500">Flow layout container that wraps chip-like items.</p>
                 ${lwWrapBox(html`
-                  ${lwWrapBoxItem(html`<span class="lw-wrap-box-item-icon">📄</span>`, "Documents")}
-                  ${lwWrapBoxItem(html`<span class="lw-wrap-box-item-icon">🖼️</span>`, "Images")}
-                  ${lwWrapBoxItem(html`<span class="lw-wrap-box-item-icon">🎵</span>`, "Music")}
-                  ${lwWrapBoxItem(html`<span class="lw-wrap-box-item-icon">🎬</span>`, "Videos")}
-                  ${lwWrapBoxItem(html`<span class="lw-wrap-box-item-icon">📁</span>`, "Downloads")}
-                  ${lwWrapBoxItem(html`<span class="lw-wrap-box-item-icon">☁️</span>`, "Cloud")}
+                  ${lwWrapBoxItem(nothing, "Documents")}
+                  ${lwWrapBoxItem(nothing, "Images")}
+                  ${lwWrapBoxItem(nothing, "Music")}
+                  ${lwWrapBoxItem(nothing, "Videos")}
+                  ${lwWrapBoxItem(nothing, "Downloads")}
+                  ${lwWrapBoxItem(nothing, "Cloud")}
                 `)}
               </div>
             `))}
@@ -709,8 +708,8 @@
                       "Actions ▾",
                       html`
                         ${lwMenuSection("File Actions", html`
-                          ${lwMenuItem("Download", () => triggerBanner("success"), false, html`<span>⬇️</span>`)}
-                          ${lwMenuItem("Duplicate", () => triggerBanner("info"), false, html`<span>📋</span>`)}
+                          ${lwMenuItem("Download", () => triggerBanner("success"))}
+                          ${lwMenuItem("Duplicate", () => triggerBanner("info"))}
                         `)}
                         ${lwMenuSeparator()}
                         ${lwMenuSection("Danger Zone", html`
@@ -750,7 +749,7 @@
                         ${lwMenuSeparator()}
                         ${lwMenuItem("Print…", () => triggerBanner("info"))}
                       `,
-                      { buttonClass: "btn btn-primary btn-pill px-4", icon: html`<span>📤</span>` }
+                      { buttonClass: "btn btn-primary btn-pill px-4" }
                     )}
                   </div>
                 </div>
@@ -768,7 +767,7 @@
                         ${lwMenuSeparator()}
                         ${lwMenuItem("Save a Copy…", () => triggerBanner("info"))}
                       `,
-                      { icon: html`<span>💾</span>` }
+                      { icon: null }
                     )}
 
                     ${lwSplitButton(
@@ -793,6 +792,58 @@
                     )}
 
                     <span class="text-sm text-slate-500">Saved ${splitCount} time(s)</span>
+                  </div>
+                </div>
+
+                <!-- Action Split Button Components -->
+                <div class="space-y-4">
+                  <div class="space-y-1 px-2">
+                    <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest">Action Split Buttons</h4>
+                    <p class="text-xs text-slate-500">
+                      Consolidated reusable components from <code>/components/action-components.js</code>
+                      (Copy, Download, Load/Paste, Share/Print + shared <code>showToast</code> helper).
+                      Excel <code>.xlsx</code> export requires SheetJS <code>XLSX</code> loaded on the page.
+                    </p>
+                  </div>
+                  <div class="flex flex-wrap gap-4 items-center">
+                    ${copySplitButton(
+                      [
+                        { Item: "Widget A", Qty: 12, Amount: 450 },
+                        { Item: "Widget B", Qty: 5, Amount: 275 },
+                      ],
+                      {
+                        label: "Copy Table",
+                        defaultFormat: "tsv",
+                      }
+                    )}
+
+                    ${downloadSplitButton(
+                      [
+                        { Item: "Widget A", Qty: 12, Amount: 450 },
+                        { Item: "Widget B", Qty: 5, Amount: 275 },
+                      ],
+                      {
+                        label: "Download",
+                        filename: "sample-export",
+                        defaultFormat: "csv",
+                      }
+                    )}
+
+                    ${loadSplitButton({
+                      label: "Load Data",
+                      variant: "secondary",
+                      onPaste: (text) => console.log("Pasted:", text.slice(0, 80)),
+                      onFile: (file) => console.log("Loaded file:", file.name),
+                      onSample: () => console.log("Loaded sample data"),
+                    })}
+
+                    ${shareSplitButton({
+                      label: "Print / PDF",
+                      title: "Libadwaita Component Showcase",
+                      text: "Sample report summary ready to share or print.",
+                      variant: "secondary",
+                      pill: true,
+                    })}
                   </div>
                 </div>
               </div>
@@ -836,9 +887,9 @@
           <!-- Improved Sidebar Example -->
           <div slot="utility" class="space-y-6">
             ${lwGroup("Jump to Section", lwCard(html`
-              ${lwNavigationRow("Rows & Form Controls", "Switches, sliders, entries", () => jumpToSection("sec-rows", "Rows & Forms"), "🎛️")}
-              ${lwNavigationRow("Navigation Patterns", "SplitView, NavView, Carousel", () => jumpToSection("sec-navigation", "Navigation"), "🧭")}
-              ${lwNavigationRow("Feedback & Layout", "Banners, toasts, dialogs", () => jumpToSection("sec-feedback", "Feedback & Layout"), "💬")}
+              ${lwNavigationRow("Rows & Form Controls", "Switches, sliders, entries", () => jumpToSection("sec-rows", "Rows & Forms"))}
+              ${lwNavigationRow("Navigation Patterns", "SplitView, NavView, Carousel", () => jumpToSection("sec-navigation", "Navigation"))}
+              ${lwNavigationRow("Feedback & Layout", "Banners, toasts, dialogs", () => jumpToSection("sec-feedback", "Feedback & Layout"))}
               ${lwNavigationRow("Menus & Split Buttons", "Popovers, check/radio items", () => jumpToSection("sec-menus", "Menus & Actions"), "▾")}
             `))}
 
