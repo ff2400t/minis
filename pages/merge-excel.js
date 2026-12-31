@@ -11,6 +11,11 @@ import {
   lwRow,
   lwSegmentedControl,
 } from "/components/libadwaita-ui.js";
+import {
+  copySplitButton,
+  downloadSplitButton,
+} from "/components/action-components.js";
+import { iconDownload } from "/components/icons.js";
 import { sanitizeSheetName } from "/utils/table-utils.js";
 import { workbookToBlobUrl } from "/utils/xlsx-utils.js";
 
@@ -564,6 +569,7 @@ function ExcelUnifiedApp() {
               download=${state.downloadFilename}
               class="btn btn-secondary w-full py-3.5 flex items-center justify-center gap-2 no-underline"
             >
+              ${iconDownload(15)}
               <span>Download ${state.downloadFilename}</span>
             </a>
           `
@@ -613,6 +619,25 @@ function ExcelUnifiedApp() {
           () => lwGroup(
             "Data Preview (Top 100 Rows)",
             lwCard(html`
+              <div class="p-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <span class="text-xs text-slate-500">${state.consolidatedRows.length} total row(s)</span>
+                <div class="flex items-center gap-2">
+                  ${copySplitButton(state.consolidatedRows, {
+                    label: "Copy",
+                    defaultFormat: "tsv",
+                    formats: ["tsv", "csv", "json", "plain"],
+                    variant: "secondary",
+                  })}
+                  ${downloadSplitButton(state.consolidatedRows, {
+                    label: "Export",
+                    filename: state.downloadFilename.replace(/\.xlsx$/i, "") || "consolidated-excel",
+                    defaultFormat: "csv",
+                    formats: ["csv", "tsv", "json", "xlsx"],
+                    sheetName: "Consolidated",
+                    variant: "secondary",
+                  })}
+                </div>
+              </div>
               <div class="overflow-auto max-h-[500px]">
                 <simple-table .data=${state.consolidatedRows.slice(0, 100)}></simple-table>
               </div>

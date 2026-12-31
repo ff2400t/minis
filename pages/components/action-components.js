@@ -50,8 +50,13 @@ function getActionToastContainer() {
   return container;
 }
 
+let _lastToastMsg = "";
+let _lastToastAt = 0;
+
 /**
  * Show a transient floating toast notification.
+ * Deduplicates identical messages fired within 1 second and replaces any
+ * currently visible toast with the same text instead of stacking duplicates.
  * @param {string} message
  * @param {'info'|'success'|'error'|'warning'} [type='success']
  * @param {number} [duration=2600]
@@ -61,7 +66,19 @@ export function showToast(message, type = "success", duration = 2600) {
   const container = getActionToastContainer();
   if (!container) return () => {};
 
+  const now = Date.now();
+  if (message === _lastToastMsg && now - _lastToastAt < 1000) return () => {};
+  _lastToastMsg = message;
+  _lastToastAt = now;
+
+  // Replace existing identical toast instead of stacking duplicates
+  const existing = Array.from(container.children).find(
+    (el) => el instanceof HTMLElement && el.dataset?.toastMsg === message,
+  );
+  if (existing) existing.remove();
+
   const host = document.createElement("div");
+  host.dataset.toastMsg = message;
   container.appendChild(host);
 
   let timer = null;

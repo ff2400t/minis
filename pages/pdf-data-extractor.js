@@ -15,6 +15,7 @@ import "/components/simple-table.js";
 import "/components/status-message.js";
 import { generalDocumentParser, loadBuiltInParsers } from "/data-extractor.js";
 import { lwBadge, lwCard, lwGroup, lwRow, lwSegmentedControl } from "/components/libadwaita-ui.js";
+import { copySplitButton, downloadSplitButton } from "/components/action-components.js";
 import { stripExtension } from "/utils/table-utils.js";
 import {
   copyToClipboard,
@@ -364,14 +365,24 @@ const renderConsolidatedSummary = (
     ${consolidatedTables.map((tbl, i) =>
       html`
         <div class="mb-8">
-          <div class="flex justify-between items-center mb-2 px-3">
+          <div class="flex flex-wrap justify-between items-center gap-2 mb-2 px-3">
             <h3 class="text-sm font-bold text-blue-700 uppercase tracking-tight">${tbl.title}</h3>
-            <button
-              @click="${() => copyTable(`consTable-${i}`)}"
-              class="btn btn-flat btn-sm"
-            >
-              Copy Table
-            </button>
+            <div class="flex items-center gap-2">
+              ${copySplitButton([tbl.headers, ...tbl.rows], {
+                label: "Copy Table",
+                defaultFormat: "tsv",
+                formats: ["tsv", "csv", "json", "plain"],
+                variant: "secondary",
+              })}
+              ${downloadSplitButton([tbl.headers, ...tbl.rows], {
+                label: "Export",
+                filename: tbl.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "consolidated-table",
+                defaultFormat: "csv",
+                formats: ["csv", "tsv", "json", "xlsx"],
+                sheetName: tbl.title,
+                variant: "secondary",
+              })}
+            </div>
           </div>
           <div class="overflow-x-auto adw-card">
             <table id="${`consTable-${i}`}" class="data-table">
@@ -2320,26 +2331,21 @@ function renderExtractedTextsTab(
                         >
                           ${isMatched ? "Matched" : "Unmatched"}
                         </span>
-                        <button
-                          class="btn btn-secondary btn-sm"
-                          title="Copy extracted text"
-                          @click=${(/** @type {Event} */ e) => {
-                            e.stopPropagation();
-                            copyFileText(doc);
-                          }}
-                        >
-                          Copy
-                        </button>
-                        <button
-                          class="btn btn-secondary btn-sm"
-                          title="Download extracted text as .txt"
-                          @click=${(/** @type {Event} */ e) => {
-                            e.stopPropagation();
-                            downloadFileText(doc);
-                          }}
-                        >
-                          Download
-                        </button>
+                        <div class="flex items-center gap-1.5" @click=${(/** @type {Event} */ e) => e.stopPropagation()}>
+                          ${copySplitButton(doc.rawText || "", {
+                            label: "Copy",
+                            defaultFormat: "plain",
+                            formats: ["plain", "json"],
+                            variant: "secondary",
+                          })}
+                          ${downloadSplitButton(doc.rawText || "", {
+                            label: "Download",
+                            filename: stripExtension(doc.fileName || "extracted-text"),
+                            defaultFormat: "txt",
+                            formats: ["txt", "json"],
+                            variant: "secondary",
+                          })}
+                        </div>
                         <a
                           href="https://regex101.com/?testString=${encodeURIComponent(
                             doc.rawText || "",

@@ -24,6 +24,12 @@ import {
   normalizeTransactions,
   screenTransactions,
 } from "/bank-screener-engine.js";
+import {
+  copySplitButton,
+  downloadSplitButton,
+  loadSplitButton,
+} from "/components/action-components.js";
+import { iconDownload, iconRotateCcw } from "/components/icons.js";
 import { sanitizeSheetName } from "/utils/table-utils.js";
 import { coerceMatrix } from "/utils/xlsx-utils.js";
 
@@ -460,32 +466,28 @@ function BankStatementScreenerApp() {
     });
   };
 
-  const handleExportRulesJson = () => {
-    const blob = new Blob([JSON.stringify(state.rules, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "asm-bank-screener-rules.json";
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleImportRulesJson = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const importRulesFromText = (text, sourceLabel = "clipboard") => {
     try {
-      const text = await file.text();
       const parsed = JSON.parse(text);
       if (!Array.isArray(parsed)) throw new Error("Invalid rules JSON: expected an array.");
       dispatch({ type: "SET_RULES", payload: parsed });
-      dispatch({ type: "SET_BANNER", payload: { message: `Imported ${parsed.length} rule(s) from "${file.name}".`, type: "success" } });
+      dispatch({ type: "SET_BANNER", payload: { message: `Imported ${parsed.length} rule(s) from ${sourceLabel}.`, type: "success" } });
     } catch (err) {
       dispatch({
         type: "SET_BANNER",
         payload: { message: err instanceof Error ? err.message : "Failed to import rules JSON.", type: "error" },
       });
-    } finally {
-      e.target.value = "";
+    }
+  };
+
+  const handleImportRulesFile = async (file) => {
+    try {
+      importRulesFromText(await file.text(), `"${file.name}"`);
+    } catch (err) {
+      dispatch({
+        type: "SET_BANNER",
+        payload: { message: err instanceof Error ? err.message : "Failed to read rules JSON file.", type: "error" },
+      });
     }
   };
 
@@ -590,18 +592,40 @@ function BankStatementScreenerApp() {
             ${lwRow(
               "Export Audit Working Paper (.xlsx)",
               "Includes Executive Summary, Flagged Transactions, All Transactions, and Rules Applied",
-              html`<button class="btn btn-primary" @click="${handleExportExcel}">Download .xlsx</button>`,
+              html`<button class="btn btn-primary flex items-center gap-1.5" @click="${handleExportExcel}">${iconDownload(15)}<span>Download .xlsx</span></button>`,
             )}
           `))}
 
           ${lwGroup("3. Screening Results", lwCard(html`
             <div class="p-4 space-y-4">
-              ${lwSegmentedControl([
-                { label: `Flagged (${screeningResult.flaggedTxns.length})`, active: state.activeTab === "flagged", onClick: () => dispatch({ type: "SET_TAB", payload: "flagged" }) },
-                { label: "Monthly Cash Flow", active: state.activeTab === "monthly", onClick: () => dispatch({ type: "SET_TAB", payload: "monthly" }) },
-                { label: "Rule Hits", active: state.activeTab === "rules_summary", onClick: () => dispatch({ type: "SET_TAB", payload: "rules_summary" }) },
-                { label: "Top Parties", active: state.activeTab === "parties", onClick: () => dispatch({ type: "SET_TAB", payload: "parties" }) },
-              ])}
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex-1 min-w-[260px]">
+                  ${lwSegmentedControl([
+                    { label: `Flagged (${screeningResult.flaggedTxns.length})`, active: state.activeTab === "flagged", onClick: () => dispatch({ type: "SET_TAB", payload: "flagged" }) },
+                    { label: "Monthly Cash Flow", active: state.activeTab === "monthly", onClick: () => dispatch({ type: "SET_TAB", payload: "monthly" }) },
+                    { label: "Rule Hits", active: state.activeTab === "rules_summary", onClick: () => dispatch({ type: "SET_TAB", payload: "rules_summary" }) },
+                    { label: "Top Parties", active: state.activeTab === "parties", onClick: () => dispatch({ type: "SET_TAB", payload: "parties" }) },
+                  ])}
+                </div>
+                ${when(activeTableMatrix.length > 1, () => html`
+                  <div class="flex items-center gap-2">
+                    ${copySplitButton(activeTableMatrix, {
+                      label: "Copy",
+                      defaultFormat: "tsv",
+                      formats: ["tsv", "csv", "json", "plain"],
+                      variant: "secondary",
+                    })}
+                    ${downloadSplitButton(activeTableMatrix, {
+                      label: "Export",
+                      filename: `bank-screener-${state.activeTab}`,
+                      defaultFormat: "csv",
+                      formats: ["csv", "tsv", "json", "xlsx"],
+                      sheetName: state.activeTab,
+                      variant: "secondary",
+                    })}
+                  </div>
+                `)}
+              </div>
 
               ${when(state.activeTab === "flagged", () => html`
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -651,22 +675,29 @@ function BankStatementScreenerApp() {
             html`
               <div class="flex flex-wrap gap-2">
                 <button class="btn btn-primary" @click="${() => dispatch({ type: "OPEN_ADD_DIALOG" })}">+ Add Rule</button>
-                <button class="btn btn-secondary" @click="${handleExportRulesJson}">Export JSON</button>
-                <button class="btn btn-secondary" @click="${() => document.getElementById("import-rules-input")?.click()}">Import JSON</button>
+                ${downloadSplitButton(state.rules, {
+                  label: "Export Rules",
+                  filename: "asm-bank-screener-rules",
+                  defaultFormat: "json",
+                  formats: ["json"],
+                  variant: "secondary",
+                })}
+                ${loadSplitButton({
+                  label: "Import Rules",
+                  defaultAction: "file",
+                  accept: ".json,application/json",
+                  variant: "secondary",
+                  toast: false,
+                  onFile: handleImportRulesFile,
+                  onPaste: (text) => importRulesFromText(text, "clipboard"),
+                })}
                 <button
-                  class="btn btn-flat"
+                  class="btn btn-flat flex items-center gap-1.5"
                   @click="${() => {
                     dispatch({ type: "SET_RULES", payload: getDefaultRules() });
                     dispatch({ type: "SET_BANNER", payload: { message: "Reset rules to default ASM / Stock Audit preset.", type: "info" } });
                   }}"
-                >Reset Defaults</button>
-                <input
-                  id="import-rules-input"
-                  type="file"
-                  accept=".json,application/json"
-                  style="display: none"
-                  @change="${handleImportRulesJson}"
-                />
+                >${iconRotateCcw(14)}<span>Reset Defaults</span></button>
               </div>
             `,
           )}

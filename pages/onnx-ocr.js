@@ -7,6 +7,11 @@ import {
   lwDialog,
 } from "/components/libadwaita-ui.js";
 import {
+  copySplitButton,
+  downloadSplitButton,
+  showToast,
+} from "/components/action-components.js";
+import {
   escapeHtml,
   sigmoid,
   halfToFloat32,
@@ -209,7 +214,6 @@ const initialState = {
   pageResults: {},
   compareResults: {},
   logs: [],
-  toast: { visible: false, message: '' },
 };
 
 function appReducer(state, action) {
@@ -371,10 +375,6 @@ function appReducer(state, action) {
     }
     case 'CLEAR_LOGS':
       return { ...state, logs: [] };
-    case 'SHOW_TOAST':
-      return { ...state, toast: { visible: true, message: action.message } };
-    case 'HIDE_TOAST':
-      return { ...state, toast: { ...state.toast, visible: false } };
     default:
       return state;
   }
@@ -440,7 +440,6 @@ const runtimeRef = {
   batchRunning: false,
   lastRenderedImageVersion: 0,
   lastLogCount: 0,
-  toastTimer: null,
 };
 
 function loadExternalScript(src) {
@@ -479,14 +478,6 @@ async function ensureSheetJs() {
 
 function yieldToUI() {
   return new Promise((resolve) => setTimeout(resolve, 16));
-}
-
-function showToast(message) {
-  store.dispatch({ type: 'SHOW_TOAST', message });
-  clearTimeout(runtimeRef.toastTimer);
-  runtimeRef.toastTimer = setTimeout(() => {
-    store.dispatch({ type: 'HIDE_TOAST' });
-  }, 2800);
 }
 
 function logMsg(level, message) {
@@ -3026,7 +3017,7 @@ const OutputPaneView = (s) => {
           <div class="flex items-center justify-between gap-2 mb-2">
             <span class="text-xs onnx-mono onnx-muted">Canonical HTML (rowspan/colspan)</span>
             <div class="onnx-toolbar-group">
-              <button type="button" class="btn btn-secondary onnx-btn-sm" @click=${() => copyText(htmlText, 'HTML')}>Copy</button>
+              ${copySplitButton(htmlText, { label: 'Copy', defaultFormat: 'plain', formats: ['plain'], variant: 'secondary' })}
               <button type="button" class="btn btn-secondary onnx-btn-sm" @click=${() => downloadText(htmlText, 'ocr-table.html', 'text/html;charset=utf-8')}>.html</button>
             </div>
           </div>
@@ -3038,7 +3029,7 @@ const OutputPaneView = (s) => {
             <div class="flex items-center justify-between gap-2 mb-2">
               <span class="text-xs onnx-mono onnx-muted">Markdown</span>
               <div class="onnx-toolbar-group">
-                <button type="button" class="btn btn-secondary onnx-btn-sm" @click=${() => copyText(mdText, 'Markdown')}>Copy</button>
+                ${copySplitButton(mdText, { label: 'Copy', defaultFormat: 'plain', formats: ['plain'], variant: 'secondary' })}
                 <button type="button" class="btn btn-secondary onnx-btn-sm" @click=${() => downloadText(mdText, 'ocr-table.md', 'text/markdown;charset=utf-8')}>.md</button>
               </div>
             </div>
@@ -3048,8 +3039,8 @@ const OutputPaneView = (s) => {
             <div class="flex items-center justify-between gap-2 mb-2">
               <span class="text-xs onnx-mono onnx-muted">CSV / Excel (flattened export)</span>
               <div class="onnx-toolbar-group">
-                <button type="button" class="btn btn-secondary onnx-btn-sm" @click=${() => copyText(csvText, 'CSV')}>Copy</button>
-                <button type="button" class="btn btn-secondary onnx-btn-sm" @click=${() => downloadText(csvText, 'ocr-table.csv', 'text/csv;charset=utf-8')}>.csv</button>
+                ${copySplitButton(csvText, { label: 'Copy', defaultFormat: 'csv', formats: ['csv', 'tsv', 'plain'], variant: 'secondary' })}
+                ${downloadSplitButton(csvText, { label: 'Export', filename: 'ocr-table', defaultFormat: 'csv', formats: ['csv', 'tsv', 'txt'], variant: 'secondary' })}
                 <button type="button" class="btn btn-primary onnx-btn-sm" @click=${actions.exportXlsx}>.xlsx</button>
               </div>
             </div>
@@ -3061,8 +3052,8 @@ const OutputPaneView = (s) => {
           <div class="flex items-center justify-between gap-2 mb-2">
             <span class="text-xs onnx-mono onnx-muted">Structured Output JSON</span>
             <div class="onnx-toolbar-group">
-              <button type="button" class="btn btn-secondary onnx-btn-sm" @click=${() => copyText(jsonText, 'JSON')}>Copy</button>
-              <button type="button" class="btn btn-secondary onnx-btn-sm" @click=${() => downloadText(jsonText, 'ocr-table.json', 'application/json;charset=utf-8')}>.json</button>
+              ${copySplitButton(jsonText, { label: 'Copy', defaultFormat: 'plain', formats: ['plain'], variant: 'secondary' })}
+              ${downloadSplitButton(jsonText, { label: 'Download', filename: 'ocr-table', defaultFormat: 'json', formats: ['json', 'txt'], variant: 'secondary' })}
             </div>
           </div>
           <pre class="onnx-code thin-scroll"><code>${jsonText}</code></pre>
@@ -3336,10 +3327,6 @@ const LocalOnnxModalView = (s) => {
   );
 };
 
-const ToastView = (s) => html`
-  <div class="onnx-toast ${s.toast.visible ? '' : 'hidden-toast'}">${s.toast.message}</div>
-`;
-
 const MainContentView = (s) => html`
   <div class="onnx-page">
     ${EngineBarView(s)}
@@ -3361,7 +3348,6 @@ const AppView = (s) => html`
   </app-layout>
   ${HelpModalView(s)}
   ${LocalOnnxModalView(s)}
-  ${ToastView(s)}
 `;
 
 /* =========================================================================

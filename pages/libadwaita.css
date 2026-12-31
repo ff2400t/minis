@@ -942,10 +942,7 @@ select:focus {
 
 /* ========================================================================
    Libadwaita Segmented Control
-   Consolidated with .lw-segmented-* below (legacy .segmented-* kept for
-   tabula-table-extractor.js).
    ======================================================================== */
-.segmented-control,
 .lw-segmented-control {
   display: flex;
   background-color: color-mix(in srgb, currentColor 5%, transparent);
@@ -954,7 +951,6 @@ select:focus {
   gap: 2px;
 }
 
-.segmented-button,
 .lw-segmented-button {
   flex: 1;
   min-width: 0;
@@ -973,13 +969,11 @@ select:focus {
   overflow-wrap: break-word;
 }
 
-.segmented-button:hover,
 .lw-segmented-button:hover {
   color: var(--adw-window-fg);
   background-color: color-mix(in srgb, currentColor 6%, transparent);
 }
 
-.segmented-button.active,
 .lw-segmented-button.active {
   background-color: var(--adw-view-bg);
   color: var(--adw-window-fg);

@@ -14,6 +14,7 @@ import {
 import {
   copySplitButton,
   downloadSplitButton,
+  showToast,
 } from "/components/action-components.js";
 import {
   iconFolderOpen,
@@ -309,36 +310,6 @@ class Store {
 }
 
 const store = new Store(appReducer, initialState);
-
-// --- Toast Helper ---
-let _lastToastMsg = '';
-let _lastToastAt = 0;
-function showToast(msg, type = 'info') {
-  const box = document.getElementById('toastBox');
-  if (!box) return;
-  const now = Date.now();
-  if (msg === _lastToastMsg && now - _lastToastAt < 1000) return;
-  _lastToastMsg = msg;
-  _lastToastAt = now;
-
-  // Replace existing identical toast instead of stacking duplicates
-  const existing = Array.from(box.children).find((el) => el.dataset?.toastMsg === msg);
-  if (existing) existing.remove();
-
-  const t = document.createElement('div');
-  t.className = 'adw-toast';
-  t.dataset.toastMsg = msg;
-  const label = document.createElement('span');
-  label.textContent = msg;
-  t.appendChild(label);
-  if (type === 'error') t.style.borderLeft = '3px solid var(--adw-destructive-bg)';
-  box.appendChild(t);
-  setTimeout(() => {
-    t.style.opacity = '0';
-    t.style.transition = 'opacity 0.3s ease';
-    setTimeout(() => t.remove(), 300);
-  }, 3500);
-}
 
 // --- Tabula Core Engine Variables ---
 let currentPdfDoc = null;
@@ -3474,9 +3445,9 @@ const DocumentViewport = (state, dispatch) => {
             </select>
           </div>
 
-          <div class="segmented-control" style="width: auto;">
+          <div class="lw-segmented-control" style="width: auto;">
             <button
-              class="segmented-button inline-flex items-center justify-center"
+              class="lw-segmented-button inline-flex items-center justify-center"
               style="padding: 3px 8px; font-size: 0.78rem;"
               title="Zoom Out"
               @click=${() => {
@@ -3489,7 +3460,7 @@ const DocumentViewport = (state, dispatch) => {
               ${Math.round(state.scale * 100)}%
             </span>
             <button
-              class="segmented-button inline-flex items-center justify-center"
+              class="lw-segmented-button inline-flex items-center justify-center"
               style="padding: 3px 8px; font-size: 0.78rem;"
               title="Zoom In"
               @click=${() => {

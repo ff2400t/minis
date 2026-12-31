@@ -11,7 +11,8 @@ import {
 import "/components/drop-zone.js";
 import "/components/status-message.js";
 import "/components/batch-processor.js";
-import { copyToClipboard, downloadBlob } from "/utils/browser-utils.js";
+import { copySplitButton, downloadSplitButton } from "/components/action-components.js";
+import { downloadBlob } from "/utils/browser-utils.js";
 
 // Access libraries from the global window object
 // @ts-ignore
@@ -582,18 +583,21 @@ function App() {
                               <span class="text-sm font-bold text-slate-600 uppercase tracking-widest"
                               >Page Data</span>
                             </div>
-                            <button
-                              class="btn btn-secondary !py-1.5 !px-4 !text-xs !rounded-full !font-bold"
-                              @click="${(e) => {
-                                copyToClipboard(page.text);
-                                const btn = e.target;
-                                const old = btn.textContent;
-                                btn.textContent = "Copied!";
-                                setTimeout(() => btn.textContent = old, 2000);
-                              }}"
-                            >
-                              Copy Text
-                            </button>
+                            <div class="flex items-center gap-1.5">
+                              ${copySplitButton(page.text || "", {
+                                label: "Copy",
+                                defaultFormat: "plain",
+                                formats: ["plain", "json"],
+                                variant: "secondary",
+                              })}
+                              ${downloadSplitButton(page.text || "", {
+                                label: "Download",
+                                filename: `ocr-page-${page.pageNum}`,
+                                defaultFormat: "txt",
+                                formats: ["txt", "json"],
+                                variant: "secondary",
+                              })}
+                            </div>
                           </div>
                           <div
                             class="grid grid-cols-1 md:grid-cols-2 divide-x divide-slate-100 h-[450px]"
