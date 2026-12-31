@@ -22,7 +22,6 @@ import {
   lwRow,
   lwSegmentedControl,
   lwToolbar,
-  lwToolbarDivider,
 } from "/components/libadwaita-ui.js";
 import { copySplitButton, downloadSplitButton } from "/components/action-components.js";
 import {
@@ -311,48 +310,6 @@ function generateConsolidatedTables(metadataList) {
       rows: rows,
     };
   });
-}
-
-/**
- * Build a rectangular export dataset for optimized (grouped) output.
- * @param {Docs[]} documents
- * @returns {any[][]}
- */
-function buildOptimizedExportData(documents) {
-  const docs = Array.isArray(documents) ? documents : [];
-  /** @type {string[]} */
-  const tableHeaders = [];
-  /** @type {string[]} */
-  const metaKeys = [];
-  for (const doc of docs) {
-    for (const h of doc.headers || []) {
-      const key = String(h);
-      if (!tableHeaders.includes(key)) tableHeaders.push(key);
-    }
-    for (const k of Object.keys(doc.metadata || {})) {
-      if (!metaKeys.includes(k)) metaKeys.push(k);
-    }
-  }
-  const headers = ["Document Type", ...tableHeaders, ...metaKeys];
-  const rows = [];
-  for (const doc of docs) {
-    const docRows = Array.isArray(doc.rows) ? doc.rows : [];
-    if (!docRows.length) continue;
-    const docHeaders = Array.isArray(doc.headers) ? doc.headers : [];
-    for (const row of docRows) {
-      /** @type {Record<string, any>} */
-      const byHeader = {};
-      docHeaders.forEach((h, i) => {
-        byHeader[String(h)] = row?.[i] ?? "";
-      });
-      rows.push([
-        doc.docType || "",
-        ...tableHeaders.map((h) => byHeader[h] ?? ""),
-        ...metaKeys.map((k) => doc.metadata?.[k] ?? ""),
-      ]);
-    }
-  }
-  return [headers, ...rows];
 }
 
 /**
@@ -1855,7 +1812,6 @@ function renderResults(
   const detailedData = buildDetailedExportData(documents, inlineMetadata, {
     includeFileName: !excludeFileNameRow,
   });
-  const optimizedData = buildOptimizedExportData(documents);
   const hasRows = Array.isArray(documents) &&
     documents.some((doc) => (doc.rows || []).length > 0);
 
@@ -1864,13 +1820,13 @@ function renderResults(
       <div class="mb-6">
         ${lwCard(lwToolbar({
           title: "Extraction Output",
-          subtitle: "Copy or export detailed and optimized datasets.",
+          subtitle: "Copy or export the extracted dataset.",
           right: html`
             ${copySplitButton(detailedData, {
               label: "Copy Details",
               defaultFormat: "tsv",
               formats: ["tsv", "csv", "json", "plain"],
-              variant: "secondary",
+              variant: "primary",
               disabled: !hasRows,
             })}
             ${downloadSplitButton(detailedData, {
@@ -1879,22 +1835,6 @@ function renderResults(
               defaultFormat: "csv",
               formats: ["csv", "tsv", "json", "xlsx"],
               variant: "secondary",
-              disabled: !hasRows,
-            })}
-            ${lwToolbarDivider()}
-            ${copySplitButton(optimizedData, {
-              label: "Copy Optimized",
-              defaultFormat: "tsv",
-              formats: ["tsv", "csv", "json", "plain"],
-              variant: "primary",
-              disabled: !hasRows,
-            })}
-            ${downloadSplitButton(optimizedData, {
-              label: "Export Optimized",
-              filename: "extracted-optimized",
-              defaultFormat: "csv",
-              formats: ["csv", "tsv", "json", "xlsx"],
-              variant: "primary",
               disabled: !hasRows,
             })}
           `,
