@@ -19,6 +19,10 @@ import {
   lwCard,
   lwDialog,
   lwGroup,
+  lwMenuButton,
+  lwMenuCheckItem,
+  lwMenuSection,
+  lwMenuSeparator,
   lwRow,
   lwSegmentedControl,
   lwToolbar,
@@ -1452,8 +1456,8 @@ function App() {
   return html`
     <app-layout title="Universal Data Extractor">
       <div class="relative space-y-6">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          ${lwSegmentedControl([
+        ${lwCard(lwToolbar({
+          left: lwSegmentedControl([
             {
               label: html`
                 <span class="inline-flex items-center gap-1.5">
@@ -1484,8 +1488,48 @@ function App() {
               active: activeTab === "texts",
               onClick: () => dispatchApp({ type: "SET_ACTIVE_TAB", payload: "texts" }),
             },
-          ], "100%")}
-        </div>
+          ], "min(100%, 620px)"),
+          right: lwMenuButton(
+            "View",
+            html`
+              ${lwMenuSection("View Settings", html`
+                ${lwMenuCheckItem(
+                  "Inline Metadata",
+                  inlineMetadata,
+                  () => dispatchApp({ type: "SET_INLINE_METADATA", payload: !inlineMetadata }),
+                )}
+                ${lwMenuCheckItem(
+                  "No Duplicate Headers",
+                  excludeRepeatHeaders,
+                  () => dispatchApp({ type: "SET_EXCLUDE_REPEAT_HEADERS", payload: !excludeRepeatHeaders }),
+                )}
+                ${lwMenuCheckItem(
+                  "Hide Source File",
+                  excludeFileNameRow,
+                  () => dispatchApp({ type: "SET_EXCLUDE_FILE_NAME_ROW", payload: !excludeFileNameRow }),
+                )}
+              `)}
+              ${lwMenuSeparator()}
+              ${lwMenuSection("Display Options", html`
+                ${lwMenuCheckItem(
+                  "Show Details",
+                  isTableVisible,
+                  () => dispatchApp({ type: "SET_IS_TABLE_VISIBLE", payload: !isTableVisible }),
+                )}
+                ${lwMenuCheckItem(
+                  "Summary Table",
+                  isConsolidatedVisible,
+                  () => dispatchApp({ type: "SET_IS_CONSOLIDATED_VISIBLE", payload: !isConsolidatedVisible }),
+                )}
+              `)}
+            `,
+            {
+              icon: iconSlidersHorizontal(15),
+              placement: "bottom-end",
+              buttonClass: "btn btn-secondary btn-sm",
+            },
+          ),
+        }))}
 
         ${renderStatus(status)}
 
@@ -1581,70 +1625,6 @@ function App() {
             () => dispatchApp({ type: "SET_ACTIVE_TAB", payload: "home" }),
           )
         )}
-      </div>
-
-      <div slot="utility">
-        ${lwGroup("View Settings", lwCard(html`
-          ${lwRow("Inline Metadata", "Metadata as columns.", html`
-            <input
-              id="inlineMetadata"
-              class="nd-switch"
-              type="checkbox"
-              ?checked="${inlineMetadata}"
-              @click="${() => dispatchApp({ type: "SET_INLINE_METADATA", payload: !inlineMetadata })}"
-            />
-          `)}
-
-          ${lwRow("No Duplicate Headers", undefined, html`
-            <input
-              id="excludeRepeatHeaders"
-              class="nd-switch"
-              type="checkbox"
-              ?checked="${excludeRepeatHeaders}"
-              @click="${() => dispatchApp({ type: "SET_EXCLUDE_REPEAT_HEADERS", payload: !excludeRepeatHeaders })}"
-            />
-          `)}
-
-          ${lwRow("Hide Source File", undefined, html`
-            <input
-              id="excludeFileNameRow"
-              class="nd-switch"
-              type="checkbox"
-              ?checked="${excludeFileNameRow}"
-              @click="${() => dispatchApp({ type: "SET_EXCLUDE_FILE_NAME_ROW", payload: !excludeFileNameRow })}"
-            />
-          `)}
-        `))}
-
-        ${lwGroup("Display Options", lwCard(html`
-          ${lwRow("Show Details", undefined, html`
-            <input
-              id="isTableVisible"
-              class="nd-switch"
-              type="checkbox"
-              ?checked="${isTableVisible}"
-              @click="${() =>
-                dispatchApp({
-                  type: "SET_IS_TABLE_VISIBLE",
-                  payload: !isTableVisible,
-                })}"
-            />
-          `)}
-
-          ${lwRow("Summary Table", undefined, html`
-            <input
-              id="isConsolidatedVisible"
-              class="nd-switch"
-              type="checkbox"
-              ?checked="${isConsolidatedVisible}"
-              @click="${() =>
-                dispatchApp({
-                  type: "SET_IS_CONSOLIDATED_VISIBLE",
-                  payload: !isConsolidatedVisible,
-                })}"
-            />
-          `)}
-        `))}
       </div>
 
       <!-- Modals -->
