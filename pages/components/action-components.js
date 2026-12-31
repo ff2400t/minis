@@ -1,9 +1,9 @@
-import { html, render } from "/vendor/lit-html.js";
-import { virtual } from "/vendor/haunted.js";
+import { html, render, nothing } from "/vendor/lit-html.js";
+import { virtual, useState } from "/vendor/haunted.js";
 import { copyToClipboard, downloadBlob } from "/utils/browser-utils.js";
 import { stripExtension, matrixToCsv, matrixToTsv } from "/utils/table-utils.js";
 import { exportSheetsToXlsx } from "/utils/xlsx-utils.js";
-import { lwSplitButton, lwMenuItem, lwToast } from "/components/libadwaita-ui.js";
+import { lwSplitButton, lwMenuItem } from "/components/libadwaita-ui.js";
 import {
   renderIcon,
   iconCopy,
@@ -15,6 +15,12 @@ import {
   iconShare2,
   iconLink,
   iconFileText,
+  iconX,
+  iconZoomIn,
+  iconZoomOut,
+  iconRotateCcw,
+  iconChevronLeft,
+  iconChevronRight,
 } from "/components/icons.js";
 
 /* ========================================================================== */
@@ -25,6 +31,7 @@ import {
 /*  - downloadSplitButton + downloadDataInFormat / DOWNLOAD_FORMAT_META       */
 /*  - loadSplitButton (paste / upload file / load sample data)                */
 /*  - shareSplitButton (print / save PDF / Web Share / copy link or text)     */
+/*  - canvasViewer (stage + zoom + page nav + toolbar composite)              */
 /* ========================================================================== */
 
 /* -------------------------------------------------------------------------- */
@@ -52,6 +59,23 @@ function getActionToastContainer() {
 
 let _lastToastMsg = "";
 let _lastToastAt = 0;
+
+/**
+ * Render a single Libadwaita toast notification.
+ * @param {string} message
+ * @param {'info'|'success'|'error'|'warning'} type
+ * @param {() => void} onClose
+ */
+function renderToast(message, type, onClose) {
+  return html`
+    <div class="lw-toast lw-toast-${type}">
+      <span class="text-sm font-bold tracking-tight">${message}</span>
+      <button class="lw-toast-close" @click="${onClose}" title="Close" aria-label="Close notification">
+        ${iconX(16)}
+      </button>
+    </div>
+  `;
+}
 
 /**
  * Show a transient floating toast notification.
@@ -95,7 +119,7 @@ export function showToast(message, type = "success", duration = 2600) {
     host.remove();
   };
 
-  render(lwToast(message, type, duration, dismiss), host);
+  render(renderToast(message, type, dismiss), host);
   if (duration > 0) {
     timer = setTimeout(dismiss, duration);
   }
@@ -636,4 +660,233 @@ export const shareSplitButton = virtual(({
     icon,
     disabled,
   });
+});
+
+/* -------------------------------------------------------------------------- */
+/*  7. Composite Canvas Viewer                                                */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Composite Canvas Viewer — bundles a scrollable preview stage, zoom controls,
+ * optional page navigation, metadata, and extra toolbar actions into one
+ * reusable component. Works with any canvas/image content and can run
+ * uncontrolled (`defaultZoom`) or controlled (`zoom` + `onZoomChange`).
+ *
+ * @param {Object} [options]
+ * @param {any} [options.content=null] - TemplateResult or `(viewState) => TemplateResult`.
+ * @param {'fit'|number} [options.zoom] - Controlled zoom value. Omit to manage state internally.
+ * @param {'fit'|number} [options.defaultZoom='fit'] - Initial/reset zoom when uncontrolled.
+ * @param {number} [options.minZoom=0.25]
+ * @param {number} [options.maxZoom=3]
+ * @param {number} [options.step=0.1]
+ * @param {number} [options.naturalWidth=0] - Content width in px; used to size the frame at explicit zoom.
+ * @param {number} [options.page=1]
+ * @param {number} [options.pageCount=0]
+ * @param {((page: number) => void) | null} [options.onPageChange=null]
+ * @param {((zoom: 'fit'|number) => void) | null} [options.onZoomChange=null]
+ * @param {any} [options.meta=null] - Left-side toolbar metadata.
+ * @param {any} [options.toolbarExtra=null] - Extra toolbar controls.
+ * @param {boolean} [options.showToolbar=true]
+ * @param {boolean} [options.showZoom=true]
+ * @param {boolean} [options.showFit=true]
+ * @param {boolean} [options.showReset=true]
+ * @param {boolean} [options.showPageNav=true]
+ * @param {string} [options.stageClass='']
+ * @param {string} [options.frameClass='']
+ * @param {string} [options.frameStyle='']
+ * @param {string} [options.stageId='']
+ * @param {string} [options.frameId='']
+ * @param {boolean} [options.scaleContent=true] - Auto-scale direct `img`/`canvas` children to the frame in zoomed mode. Set false when content manages its own sizing.
+ * @param {boolean} [options.dragOver=false]
+ * @param {string} [options.emptyMessage='No preview available']
+ * @param {string} [options.ariaLabel='Canvas preview']
+ * @param {((e: Event) => void) | null} [options.onStageDragOver=null]
+ * @param {((e: Event) => void) | null} [options.onStageDragLeave=null]
+ * @param {((e: Event) => void) | null} [options.onStageDrop=null]
+ */
+export const canvasViewer = virtual(({
+  content = null,
+  zoom = undefined,
+  defaultZoom = "fit",
+  minZoom = 0.25,
+  maxZoom = 3,
+  step = 0.1,
+  naturalWidth = 0,
+  page = 1,
+  pageCount = 0,
+  onPageChange = null,
+  onZoomChange = null,
+  meta = null,
+  toolbarExtra = null,
+  showToolbar = true,
+  showZoom = true,
+  showFit = true,
+  showReset = true,
+  showPageNav = true,
+  stageClass = "",
+  frameClass = "",
+  frameStyle = "",
+  stageId = "",
+  frameId = "",
+  scaleContent = true,
+  dragOver = false,
+  emptyMessage = "No preview available",
+  ariaLabel = "Canvas preview",
+  onStageDragOver = null,
+  onStageDragLeave = null,
+  onStageDrop = null,
+} = {}) => {
+  const [internalZoom, setInternalZoom] = useState(defaultZoom);
+  const currentZoom = zoom !== undefined ? zoom : internalZoom;
+  const isFit = currentZoom === "fit";
+  const numericZoom = isFit ? 1 : Number(currentZoom);
+
+  const clampZoom = (value) => {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return 1;
+    return Math.min(maxZoom, Math.max(minZoom, Math.round(n * 100) / 100));
+  };
+
+  const applyZoom = (next) => {
+    const normalized = next === "fit" ? "fit" : clampZoom(next);
+    if (zoom === undefined) setInternalZoom(normalized);
+    if (onZoomChange) onZoomChange(normalized);
+  };
+
+  const zoomOut = () => applyZoom(isFit ? clampZoom(1 - step) : clampZoom(numericZoom - step));
+  const zoomIn = () => applyZoom(isFit ? clampZoom(1 + step) : clampZoom(numericZoom + step));
+  const toggleFit = () => applyZoom(isFit ? 1 : "fit");
+  const resetZoom = () => applyZoom(defaultZoom);
+
+  const viewState = {
+    zoom: currentZoom,
+    isFit,
+    zoomValue: numericZoom,
+    setZoom: applyZoom,
+    zoomIn,
+    zoomOut,
+    toggleFit,
+    resetZoom,
+  };
+
+  const resolvedContent = typeof content === "function" ? content(viewState) : content;
+  const contentWidth = !isFit && scaleContent && naturalWidth > 0
+    ? `width:${Math.round(naturalWidth * numericZoom)}px;`
+    : "";
+  const computedFrameStyle = `${contentWidth}${frameStyle}`;
+  const zoomLabel = isFit ? "Fit" : `${Math.round(numericZoom * 100)}%`;
+  const stageClasses = [
+    "lw-canvas-viewer-stage",
+    isFit ? "is-fit" : "",
+    dragOver ? "is-drag-over" : "",
+    stageClass,
+  ].filter(Boolean).join(" ");
+  const frameClasses = [
+    "lw-canvas-viewer-frame",
+    !isFit && scaleContent ? "is-zoomed" : "",
+    frameClass,
+  ].filter(Boolean).join(" ");
+
+
+  return html`
+    <div class="lw-canvas-viewer">
+      <div
+        id="${stageId || nothing}"
+        class="${stageClasses}"
+        role="img"
+        aria-label="${ariaLabel}"
+        @dragover="${(e) => { if (onStageDragOver) onStageDragOver(e); }}"
+        @dragleave="${(e) => { if (onStageDragLeave) onStageDragLeave(e); }}"
+        @drop="${(e) => { if (onStageDrop) onStageDrop(e); }}"
+      >
+        <div
+          id="${frameId || nothing}"
+          class="${frameClasses}"
+          style="${computedFrameStyle}"
+        >
+          ${resolvedContent ?? html`<div class="lw-canvas-viewer-empty">${emptyMessage}</div>`}
+        </div>
+      </div>
+
+      ${showToolbar ? html`
+        <div class="lw-canvas-viewer-toolbar">
+          ${meta ? html`<div class="lw-canvas-viewer-meta">${meta}</div>` : ""}
+          <div class="lw-canvas-viewer-controls">
+            ${showPageNav && pageCount > 1 ? html`
+              <div class="lw-canvas-viewer-pager">
+                <button
+                  type="button"
+                  class="lw-canvas-viewer-btn"
+                  title="Previous page"
+                  aria-label="Previous page"
+                  ?disabled="${page <= 1}"
+                  @click="${() => { if (onPageChange && page > 1) onPageChange(page - 1); }}"
+                >${iconChevronLeft(14)}</button>
+                <select
+                  class="lw-canvas-viewer-page-select"
+                  aria-label="Page number"
+                  title="Select page"
+                  .value="${String(page)}"
+                  @change="${(e) => {
+                    const next = Number(e.target.value);
+                    if (!Number.isFinite(next)) return;
+                    const clamped = Math.min(pageCount, Math.max(1, Math.round(next)));
+                    if (clamped !== page && onPageChange) onPageChange(clamped);
+                  }}"
+                >
+                  ${Array.from({ length: pageCount }, (_, i) => {
+                    const n = i + 1;
+                    return html`<option value="${n}" .selected="${n === page}">${n}</option>`;
+                  })}
+                </select>
+                <span class="lw-canvas-viewer-page-total">/ ${pageCount}</span>
+                <button
+                  type="button"
+                  class="lw-canvas-viewer-btn"
+                  title="Next page"
+                  aria-label="Next page"
+                  ?disabled="${page >= pageCount}"
+                  @click="${() => { if (onPageChange && page < pageCount) onPageChange(page + 1); }}"
+                >${iconChevronRight(14)}</button>
+              </div>
+            ` : ""}
+            ${toolbarExtra || ""}
+            ${showZoom ? html`
+              <div class="lw-canvas-viewer-zoom" role="group" aria-label="Zoom controls">
+                <button
+                  type="button"
+                  class="lw-canvas-viewer-zoom-btn"
+                  title="Zoom out"
+                  aria-label="Zoom out"
+                  @click="${zoomOut}"
+                >${iconZoomOut(14)}</button>
+                <button
+                  type="button"
+                  class="lw-canvas-viewer-zoom-value"
+                  title="${showFit ? "Toggle fit / 100%" : "Reset to 100%"}"
+                  @click="${showFit ? toggleFit : () => applyZoom(1)}"
+                >${zoomLabel}</button>
+                <button
+                  type="button"
+                  class="lw-canvas-viewer-zoom-btn"
+                  title="Zoom in"
+                  aria-label="Zoom in"
+                  @click="${zoomIn}"
+                >${iconZoomIn(14)}</button>
+              </div>
+            ` : ""}
+            ${showReset && currentZoom !== defaultZoom ? html`
+              <button
+                type="button"
+                class="lw-canvas-viewer-btn"
+                title="Reset view"
+                aria-label="Reset view"
+                @click="${resetZoom}"
+              >${iconRotateCcw(14)}</button>
+            ` : ""}
+          </div>
+        </div>
+      ` : ""}
+    </div>
+  `;
 });

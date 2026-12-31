@@ -39,7 +39,6 @@
       lwSliderRow,
       lwSpinButtonRow,
       lwProgressBar,
-      lwToast,
       lwDialog,
       lwTooltip,
       lwTabs,
@@ -59,12 +58,41 @@
       lwWrapBoxItem,
     } from "/components/libadwaita-ui.js";
     import {
+      showToast,
       copySplitButton,
       downloadSplitButton,
       loadSplitButton,
       shareSplitButton,
+      canvasViewer,
     } from "/components/action-components.js";
     import { ICON_PATHS, renderIcon } from "/components/icons.js";
+
+    const VIEWER_SAMPLE_IMAGE = `data:image/svg+xml;utf8,${encodeURIComponent(`
+      <svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+        <rect width="640" height="400" fill="#ffffff"/>
+        <rect width="640" height="56" fill="#f1f5f9"/>
+        <text x="24" y="35" font-family="system-ui, sans-serif" font-size="18" font-weight="700" fill="#1f2937">Sample Document Preview</text>
+        <g stroke="#cbd5e1" stroke-width="1">
+          <line x1="24" y1="96" x2="616" y2="96"/>
+          <line x1="24" y1="132" x2="616" y2="132"/>
+          <line x1="24" y1="168" x2="616" y2="168"/>
+          <line x1="24" y1="204" x2="616" y2="204"/>
+          <line x1="24" y1="240" x2="616" y2="240"/>
+          <line x1="24" y1="276" x2="616" y2="276"/>
+          <line x1="24" y1="312" x2="616" y2="312"/>
+        </g>
+        <g fill="#e2e8f0">
+          <rect x="24" y="106" width="420" height="12" rx="4"/>
+          <rect x="24" y="142" width="520" height="12" rx="4"/>
+          <rect x="24" y="178" width="360" height="12" rx="4"/>
+          <rect x="24" y="214" width="480" height="12" rx="4"/>
+          <rect x="24" y="250" width="300" height="12" rx="4"/>
+          <rect x="24" y="286" width="440" height="12" rx="4"/>
+        </g>
+        <rect x="24" y="340" width="96" height="32" rx="8" fill="#3584e4"/>
+        <text x="72" y="361" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#ffffff">Zoom demo</text>
+      </svg>
+    `)}`;
 
     function ShowcaseApp() {
       const [isExpanderOpen, setIsExpanderOpen] = useState(false);
@@ -88,6 +116,7 @@
 
       /* Showcase Category Filter */
       const [activeCategory, setActiveCategory] = useState("All");
+      const [viewerPage, setViewerPage] = useState(1);
 
       /* Menu Check & Radio state */
       const [menuChecks, setMenuChecks] = useState({
@@ -117,8 +146,7 @@
 
 
 
-      /* Toast / Dialog state */
-      const [toasts, setToasts] = useState([]);
+      /* Dialog state */
       const [dialogOpen, setDialogOpen] = useState(false);
 
       const triggerBanner = (type) => {
@@ -127,12 +155,8 @@
         setTimeout(() => setShowBanner(false), 3000);
       };
 
-      const showToast = (type) => {
-        const id = Date.now();
-        setToasts([...toasts, { id, type, message: `This is a ${type} toast!` }]);
-        setTimeout(() => {
-          setToasts(toasts.filter(t => t.id !== id));
-        }, 4000);
+      const notify = (type) => {
+        showToast(`This is a ${type} toast!`, type, 4000);
       };
 
       const openDialog = () => setDialogOpen(true);
@@ -601,15 +625,10 @@
               <div class="p-4 space-y-4">
                 <p class="text-sm text-slate-600">Toasts appear in the top-right corner and auto-dismiss.</p>
                 <div class="flex flex-wrap gap-3">
-                  <button class="btn btn-secondary btn-pill px-4" @click="${() => showToast('info')}">Info Toast</button>
-                  <button class="btn btn-secondary btn-pill px-4" @click="${() => showToast('success')}">Success Toast</button>
-                  <button class="btn btn-secondary btn-pill px-4" @click="${() => showToast('warning')}">Warning Toast</button>
-                  <button class="btn btn-secondary btn-pill px-4" @click="${() => showToast('error')}">Error Toast</button>
-                </div>
-                <div class="lw-toast-container">
-                  ${toasts.map(t => lwToast(t.message, t.type, 4000, () => {
-                    setToasts(toasts.filter(x => x.id !== t.id));
-                  }))}
+                  <button class="btn btn-secondary btn-pill px-4" @click="${() => notify('info')}">Info Toast</button>
+                  <button class="btn btn-secondary btn-pill px-4" @click="${() => notify('success')}">Success Toast</button>
+                  <button class="btn btn-secondary btn-pill px-4" @click="${() => notify('warning')}">Warning Toast</button>
+                  <button class="btn btn-secondary btn-pill px-4" @click="${() => notify('error')}">Error Toast</button>
                 </div>
               </div>
             `))}
@@ -802,7 +821,7 @@
                     <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest">Action Split Buttons</h4>
                     <p class="text-xs text-slate-500">
                       Consolidated reusable components from <code>/components/action-components.js</code>
-                      (Copy, Download, Load/Paste, Share/Print + shared <code>showToast</code> helper).
+                      (Copy, Download, Load/Paste, Share/Print, Canvas Viewer + shared <code>showToast</code> helper).
                       Excel <code>.xlsx</code> export requires SheetJS <code>XLSX</code> loaded on the page.
                     </p>
                   </div>
@@ -846,6 +865,34 @@
                       pill: true,
                     })}
                   </div>
+                </div>
+
+                <!-- Composite Canvas Viewer -->
+                <div class="space-y-4">
+                  <div class="space-y-1 px-2">
+                    <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest">Composite Canvas Viewer</h4>
+                    <p class="text-xs text-slate-500">
+                      <code>canvasViewer()</code> combines a preview stage, zoom controls, page navigation,
+                      metadata, and extra toolbar actions into one reusable component.
+                    </p>
+                  </div>
+                  ${lwCard(html`
+                    ${canvasViewer({
+                      content: html`
+                        <img
+                          src="${VIEWER_SAMPLE_IMAGE}"
+                          width="640"
+                          height="400"
+                          alt="Sample document preview"
+                        />
+                      `,
+                      naturalWidth: 640,
+                      page: viewerPage,
+                      pageCount: 3,
+                      onPageChange: setViewerPage,
+                      meta: html`<span>sample-document.pdf — page ${viewerPage} of 3</span>`,
+                    })}
+                  `)}
                 </div>
 
                 <!-- Vendored Lucide Icons Gallery -->
@@ -922,7 +969,7 @@
             ${lwGroup("Quick Actions", lwCard(html`
               ${lwRow("Success Banner", null, html`<button class="btn btn-flat" @click="${() => triggerBanner('success')}">Show</button>`)}
               ${lwRow("Error Banner", null, html`<button class="btn btn-flat text-red-600" @click="${() => triggerBanner('error')}">Show</button>`)}
-              ${lwRow("Toast Notice", null, html`<button class="btn btn-flat" @click="${() => showToast('info')}">Pop</button>`)}
+              ${lwRow("Toast Notice", null, html`<button class="btn btn-flat" @click="${() => notify('info')}">Pop</button>`)}
             `))}
 
             <div class="p-4 rounded-2xl border border-slate-200 space-y-2">

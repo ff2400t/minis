@@ -1,55 +1,24 @@
-// table component that renders the row progressively
+// Light-DOM table components styled by libadwaita.css tokens.
+
+/**
+ * Progressive table that renders rows in batches of `_pageSize`.
+ */
 export default class ProgressiveTable extends HTMLElement {
   constructor() {
     super();
-    this.attachShadow({ mode: "open" });
-    /**
-     * @type {Array<Array<string>>}
-     */
+    /** @type {Array<Array<string>>} */
     this._data = [];
+    /** @type {Array<Array<string>>} */
+    this._rows = [];
     this._currentIndex = 0;
     this._pageSize = 100;
     this._maxCols = 0;
-
-    // Create persistent elements
-    this.container = document.createElement("div");
-    this.container.className = "container";
-
-    this.stats = document.createElement("div");
-    this.stats.className = "stats";
-
-    this.table = document.createElement("table");
-    this.thead = document.createElement("thead");
-    this.tbody = document.createElement("tbody");
-
-    this.loadMoreBtn = document.createElement("button");
-    this.loadMoreBtn.textContent = "Load More Rows";
-    this.loadMoreBtn.style.display = "none";
-    this.loadMoreBtn.onclick = () => this.renderNextBatch();
-
-    this.table.append(this.thead, this.tbody);
-    this.container.append(this.stats, this.table, this.loadMoreBtn);
+    this._uiReady = false;
   }
 
   connectedCallback() {
-    const style = document.createElement("style");
-    style.textContent = `
-      :host { display: block; font-family: system-ui, sans-serif; }
-      .container { max-width: 900px; margin: 20px auto; }
-      .stats { margin-bottom: 12px; font-weight: 600; color: #374151; font-size: 0.95rem; }
-      table { width: 100%; border-collapse: collapse; box-shadow: 0 4px 12px rgba(0,0,0,0.1); border-radius: 8px; overflow: hidden; table-layout: auto; }
-      thead { background: linear-gradient(135deg, #4f46e5, #6366f1); color: white; }
-      th, td { padding: 12px; text-align: left; border-bottom: 1px solid #e5e7eb; min-width: 50px; }
-      tr:nth-child(even) { background: #f9fafb; }
-      button { 
-        margin-top: 16px; padding: 12px 24px; background: #4f46e5; color: white; 
-        border: none; border-radius: 6px; cursor: pointer; width: 100%; font-weight: 600;
-        transition: background 0.2s;
-      }
-      button:hover { background: #4338ca; }
-    `;
-    // @ts-ignore
-    this.shadowRoot.append(style, this.container);
+    if (!this._uiReady) this._build();
+    this._reset();
   }
 
   /**
@@ -58,43 +27,73 @@ export default class ProgressiveTable extends HTMLElement {
   set data(value) {
     if (!Array.isArray(value) || value.length === 0) return;
     this._data = value;
+    if (!this.isConnected) return;
+    if (!this._uiReady) this._build();
+    this._reset();
+  }
 
-    // 1. Calculate max columns across all rows
+  get data() {
+    return this._data;
+  }
+
+  _build() {
+    this.replaceChildren();
+
+    this.container = document.createElement("div");
+    this.container.className = "progressive-table-container";
+
+    this.stats = document.createElement("div");
+    this.stats.className = "progressive-table-stats";
+
+    this.table = document.createElement("table");
+    this.thead = document.createElement("thead");
+    this.tbody = document.createElement("tbody");
+    this.table.append(this.thead, this.tbody);
+
+    this.wrapper = document.createElement("div");
+    this.wrapper.className = "progressive-table-wrapper";
+    this.wrapper.appendChild(this.table);
+
+    this.loadMoreBtn = document.createElement("button");
+    this.loadMoreBtn.type = "button";
+    this.loadMoreBtn.className = "btn btn-secondary progressive-table-more";
+    this.loadMoreBtn.textContent = "Load More Rows";
+    this.loadMoreBtn.hidden = true;
+    this.loadMoreBtn.addEventListener("click", () => this.renderNextBatch());
+
+    this.container.append(this.stats, this.wrapper, this.loadMoreBtn);
+    this.appendChild(this.container);
+    this._uiReady = true;
+  }
+
+  _reset() {
+    if (!this._uiReady || !this._data.length) return;
+    const [rawHeaders, ...rows] = this._data;
+    this._rows = rows;
     this._maxCols = this._data.reduce(
       (max, row) => Math.max(max, row.length),
       0,
     );
-
     this._currentIndex = 0;
-    this.initialRender();
-  }
 
-  initialRender() {
-    const [rawHeaders, ...rows] = this._data;
-    this._rows = rows;
-
-    // 2. Update Stats
     this.stats.textContent =
       `Total Rows: ${rows.length} | Max Columns: ${this._maxCols}`;
 
-    // 3. Build Headers (Fill with empty th if header row is shorter than maxCols)
-    this.thead.innerHTML = "";
-    const tr = document.createElement("tr");
-
+    this.thead.replaceChildren();
+    const headerRow = document.createElement("tr");
     for (let i = 0; i < this._maxCols; i++) {
       const th = document.createElement("th");
-      th.textContent = rawHeaders[i] || ""; // Use header name or empty string
-      tr.appendChild(th);
+      th.textContent = rawHeaders[i] !== undefined ? String(rawHeaders[i]) : "";
+      headerRow.appendChild(th);
     }
-    this.thead.appendChild(tr);
+    this.thead.appendChild(headerRow);
 
-    // 4. Reset body and render first batch
-    this.tbody.innerHTML = "";
+    this.tbody.replaceChildren();
     this.renderNextBatch();
   }
 
   renderNextBatch() {
-    // @ts-ignore
+    if (!this._rows || !this._rows.length) return;
     const nextBatch = this._rows.slice(
       this._currentIndex,
       this._currentIndex + this._pageSize,
@@ -102,174 +101,113 @@ export default class ProgressiveTable extends HTMLElement {
 
     nextBatch.forEach((rowData) => {
       const tr = document.createElement("tr");
-
-      // Ensure row has exactly this._maxCols cells
       for (let i = 0; i < this._maxCols; i++) {
         const td = document.createElement("td");
-        td.textContent = rowData[i] !== undefined ? rowData[i] : "";
+        const cell = rowData[i];
+        td.textContent = cell !== undefined && cell !== null ? String(cell) : "";
         tr.appendChild(td);
       }
       this.tbody.appendChild(tr);
     });
 
     this._currentIndex += this._pageSize;
-    // @ts-ignore
-    this.loadMoreBtn.style.display = (this._currentIndex >= this._rows.length)
-      ? "none"
-      : "block";
+    this.loadMoreBtn.hidden = this._currentIndex >= this._rows.length;
   }
 }
 
-customElements.define("progressive-table", ProgressiveTable);
+if (!customElements.get("progressive-table")) {
+  customElements.define("progressive-table", ProgressiveTable);
+}
 
 class SimpleTable extends HTMLElement {
-  /**
-   * @type {Array<Array<string>>}
-   */
-  _data = [];
+  static observedAttributes = ["heading"];
+
   constructor() {
     super();
-    this.attachShadow({ mode: "open" });
-    this._stylesInjected = false;
+    /** @type {Array<Array<string>>} */
+    this._data = [];
   }
 
   connectedCallback() {
-    if (!this._stylesInjected) {
-      this.injectStyles();
-      this._stylesInjected = true;
-    }
-
-    this.render();
+    this._render();
   }
 
+  attributeChangedCallback() {
+    this._render();
+  }
+
+  /**
+   * @param {Array<Array<string>>} value
+   */
   set data(value) {
     if (!Array.isArray(value)) return;
     this._data = value;
-    this.render();
+    this._render();
   }
 
   get data() {
     return this._data;
   }
 
-  injectStyles() {
-    const style = document.createElement("style");
-    style.textContent = `
-      :host {
-        display: block;
-        margin-top: 1.5rem;
-        font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-      }
-
-      h3 {
-        font-size: 1.125rem;
-        font-weight: 700;
-        color: #374151;
-        margin-bottom: 0.5rem;
-      }
-
-      .table-wrapper {
-        overflow-x: auto;
-        border: 1px solid #e5e7eb;
-        border-radius: 0.5rem;
-      }
-
-      table {
-        width: 100%;
-        border-collapse: collapse;
-        min-width: max-content;
-      }
-
-      thead tr {
-        background-color: #f9fafb;
-        border-bottom: 2px solid #e5e7eb;
-      }
-
-      th {
-        text-align: left;
-        font-weight: 700;
-        font-size: 0.875rem;
-        color: #1f2937;
-        padding: 0.75rem;
-        white-space: nowrap;
-      }
-
-      td {
-        padding: 0.75rem;
-        font-size: 0.875rem;
-        color: #374151;
-        border-bottom: 1px solid #e5e7eb;
-        white-space: nowrap;
-      }
-
-      tbody tr:hover {
-        background-color: #f9fafb;
-        transition: background-color 0.15s ease-in-out;
-      }
-    `;
-
-    // @ts-ignore
-    this.shadowRoot.appendChild(style);
+  get heading() {
+    return this.getAttribute("heading") || "";
   }
 
-  render() {
-    if (!this.shadowRoot) return;
+  set heading(value) {
+    if (value) this.setAttribute("heading", String(value));
+    else this.removeAttribute("heading");
+  }
 
-    // Remove previous content except styles
-    const existingContent = this.shadowRoot.querySelector(".table-root");
-    if (existingContent) {
-      existingContent.remove();
-    }
-
+  _render() {
+    this.replaceChildren();
     if (!this._data.length) return;
 
-    const [headers, ...rows] = this._data;
-
-    const container = document.createElement("div");
-    container.className = "table-root";
-    container.innerHTML = `
-      <h3>Detailed Extraction</h3>
-      <div class="table-wrapper">
-        <table>
-          <thead>
-            <tr>
-              ${headers.map((h) => `<th>${h}</th>`).join("")}
-            </tr>
-          </thead>
-          <tbody>
-            ${
-      rows.map((row) => `
-              <tr>
-                ${row.map((cell) => `<td>${cell}</td>`).join("")}
-              </tr>
-            `).join("")
+    const heading = this.heading;
+    if (heading) {
+      const h3 = document.createElement("h3");
+      h3.className = "simple-table-heading";
+      h3.textContent = heading;
+      this.appendChild(h3);
     }
-          </tbody>
-        </table>
-      </div>
-    `;
 
-    this.shadowRoot.appendChild(container);
+    const [headers, ...rows] = this._data;
+    const maxCols = this._data.reduce(
+      (max, row) => Math.max(max, row.length),
+      0,
+    );
+
+    const wrapper = document.createElement("div");
+    wrapper.className = "simple-table-wrapper";
+
+    const table = document.createElement("table");
+    const thead = document.createElement("thead");
+    const headerRow = document.createElement("tr");
+    for (let i = 0; i < maxCols; i++) {
+      const th = document.createElement("th");
+      const cell = headers[i];
+      th.textContent = cell !== undefined && cell !== null ? String(cell) : "";
+      headerRow.appendChild(th);
+    }
+    thead.appendChild(headerRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement("tbody");
+    rows.forEach((row) => {
+      const tr = document.createElement("tr");
+      for (let i = 0; i < maxCols; i++) {
+        const td = document.createElement("td");
+        const cell = row[i];
+        td.textContent = cell !== undefined && cell !== null ? String(cell) : "";
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+    wrapper.appendChild(table);
+    this.appendChild(wrapper);
   }
 }
 
-customElements.define("simple-table", SimpleTable);
-
-// ---- DEMO WITH INCONSISTENT COLUMNS ----
-// @ts-ignore
-function test() {
-  const messyData = [
-    ["ID", "Name"], // Only 2 headers provided
-    [1, "Alice", "Engineer", "Berlin"], // 4 columns
-    [2, "Bob", "Designer"], // 3 columns
-    [3, "Charlie"], // 2 columns
-  ];
-
-  // Adding 150 more rows to test progressive rendering
-  for (let i = 4; i <= 150; i++) {
-    messyData.push([i, `User ${i}`, "Extra Data"]);
-  }
-
-  // @ts-ignore
-  document.querySelector("progressive-table").data = messyData;
+if (!customElements.get("simple-table")) {
+  customElements.define("simple-table", SimpleTable);
 }

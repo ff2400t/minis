@@ -371,7 +371,8 @@
 
 .canvas-stage.fit-mode #sourceDisplayCanvas {
   max-width: 100%;
-  max-height: 540px;
+  max-height: 100%;
+  max-height: 100cqh;
   width: auto;
   height: auto;
 }

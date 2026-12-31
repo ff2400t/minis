@@ -4,7 +4,8 @@
 
 import { html, when } from "/vendor/lit-html.js";
 import { component, useState, useEffect, useRef } from "/vendor/haunted.js";
-import { lwBanner } from "/components/libadwaita-ui.js";
+import { lwBanner, lwCard } from "/components/libadwaita-ui.js";
+import { canvasViewer } from "/components/action-components.js";
 
 // Maximum output dimension in px (prevents huge canvases from crashing tabs)
 const MAX_DIMENSION = 2000;
@@ -357,13 +358,18 @@ function ImageAlphaOverlayApp() {
         ${when(result, () => html`
           <div class="space-y-6">
             <h3 class="text-sm font-bold text-slate-500 uppercase tracking-wider">Result</h3>
-            <div class="result-div flex flex-col">
-              <img
-                src="${result.dataURL}"
-                class="alpha-overlay-img"
-                alt="Alpha overlay result"
-              />
-            </div>
+            ${lwCard(canvasViewer({
+              content: html`
+                <img
+                  src="${result.dataURL}"
+                  alt="Alpha overlay result"
+                />
+              `,
+              naturalWidth: result.width,
+              maxZoom: 2,
+              stageClass: "alpha-overlay-stage",
+              ariaLabel: "Alpha overlay result preview",
+            }))}
             <div class="flex justify-end space-x-3">
               <button class="btn btn-secondary" @click="${() => setResult(null)}">
                 Clear

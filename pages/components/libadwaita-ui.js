@@ -674,30 +674,6 @@ export const lwProgressBar = (title, percent, subtitle) => html`
 /* ------------------------------------------------------------------ */
 
 /**
- * Libadwaita Toast — transient notification rendered into a toast container.
- *
- * @param {string} message
- * @param {'info'|'success'|'error'|'warning'} [type='info']
- * @param {number} [duration=3000]
- * @param {() => void} [onClose]
- */
-export const lwToast = (message, type = 'info', duration = 3000, onClose = null) => {
-  const typeClass = `lw-toast-${type}`;
-  return html`
-    <div class="lw-toast ${typeClass}">
-      <span class="text-sm font-bold tracking-tight">${message}</span>
-      ${when(onClose, () => html`
-        <button class="lw-toast-close" @click="${onClose}" title="Close">
-          <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
-            <path fill-rule="evenodd" d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z" clip-rule="evenodd" />
-          </svg>
-        </button>
-      `)}
-    </div>
-  `;
-};
-
-/**
  * Libadwaita Dialog — modal dialog with header, content, and actions.
  * Controlled by the parent via the `open` prop.
  * Uses Haunted hooks internally; must be called from within a Haunted component.

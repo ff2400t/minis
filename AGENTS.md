@@ -20,7 +20,7 @@ All AI agents and contributors must follow the architectural patterns, styling c
 ```
 ├── pages/                        # Static site root served by Cloudflare Pages
 │   ├── components/               # Shared Web Components and UI primitives
-│   │   ├── action-components.js  # Reusable action controls (copy/download/load/share split buttons, shared showToast)
+│   │   ├── action-components.js  # Reusable action controls (copy/download/load/share split buttons, canvas viewer, shared showToast)
 │   │   ├── app-layout.js         # Shell with Libadwaita header bar and utility drawer
 │   │   ├── batch-processor.js    # Multi-file batch queue, status & progress UI
 │   │   ├── drop-zone.js          # Drag-and-drop file upload target
@@ -74,7 +74,7 @@ All AI agents and contributors must follow the architectural patterns, styling c
 | **Styling & Theme** | Libadwaita CSS (`libadwaita.css`) + `utils.css` | `libadwaita.css` imports `utils.css` for all utility classes. No Tailwind CDN. |
 | **Type Checking** | JSDoc + `jsconfig.json` | Run type checking through TypeScript/VS Code JSDoc definitions (`checkJs: true`, `strict: true`). |
 | **Icons** | Vendored Lucide SVGs | `pages/components/icons.js` (ISC license, rendered via `unsafeSVG`). Prefer these over emojis in UI. |
-| **Action Components** | Consolidated split buttons & toasts | `pages/components/action-components.js` (`showToast`, `copySplitButton`, `downloadSplitButton`, `loadSplitButton`, `shareSplitButton`). |
+| **Action Components** | Consolidated split buttons, canvas viewer & toasts | `pages/components/action-components.js` (`showToast`, `copySplitButton`, `downloadSplitButton`, `loadSplitButton`, `shareSplitButton`, `canvasViewer`). |
 | **Heavy Processing Libraries** | Browser CDNs (cdnjs, unpkg, jsdelivr) | e.g. PDF.js, Tesseract.js, docx, SheetJS (xlsx), etc. |
 
 ---
@@ -110,7 +110,6 @@ Import and compose declarative UI elements rather than writing custom HTML table
 - `lwSpinner(size)`: Loading indicator.
 - `lwHeaderBar(title, start, end)`: Top bar with title and action buttons.
 - `lwDialog(open, title, content, actions, onClose)`: Modal dialog.
-- `lwToast(message, type, duration, onClose)`: Toast notification.
 - `lwTabs(tabs, activeId)`: Tabbed interface with panels.
 - `lwViewSwitcher(items, value)`: Pill-shaped toggle for switching views.
 - `lwProgressBar(label, value, subtitle)`: Progress bar.
@@ -134,6 +133,7 @@ Reusable "form & function" controls built on `lwSplitButton` and `lwMenuItem`:
 - `downloadSplitButton(data, options)`: Primary download action + format menu (`csv`, `tsv`, `json`, `txt`, `xlsx`).
 - `loadSplitButton(options)`: Clipboard paste, file upload, and optional sample data loader.
 - `shareSplitButton(options)`: Print/Save PDF, Web Share (with clipboard fallback), copy link, and copy text.
+- `canvasViewer(options)`: Composite canvas/image viewer combining a scrollable stage, zoom controls, optional page navigation, metadata, and extra toolbar actions. Supports uncontrolled (`defaultZoom`) or controlled (`zoom` + `onZoomChange`) modes and accepts static content or a `(viewState) => TemplateResult` render callback.
 - Data helpers: `toRows(data)`, `dataToCopyFormat(data, format)`, `downloadDataInFormat(data, format, options)`, `COPY_FORMAT_META`, `DOWNLOAD_FORMAT_META`.
 
 ### 4.2.2. Icons ([`pages/components/icons.js`](file:///data/data/com.termux/files/home/repo/minis/pages/components/icons.js))

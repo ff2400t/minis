@@ -11,7 +11,7 @@ import {
 import "/components/drop-zone.js";
 import "/components/status-message.js";
 import "/components/batch-processor.js";
-import { copySplitButton, downloadSplitButton } from "/components/action-components.js";
+import { copySplitButton, downloadSplitButton, canvasViewer } from "/components/action-components.js";
 import { downloadBlob } from "/utils/browser-utils.js";
 
 // Access libraries from the global window object
@@ -602,13 +602,20 @@ function App() {
                           <div
                             class="grid grid-cols-1 md:grid-cols-2 divide-x divide-slate-100 h-[450px]"
                           >
-                            <div
-                              class="p-8 flex items-center justify-center bg-slate-50/30 overflow-hidden"
-                            >
-                              <img
-                                src="${page.imgData}"
-                                class="max-w-full max-h-full object-contain shadow-2xl rounded-sm"
-                              >
+                            <div class="flex flex-col bg-slate-50/30 min-w-0 overflow-hidden">
+                              ${canvasViewer({
+                                content: html`
+                                  <img
+                                    src="${page.imgData}"
+                                    alt="Rendered preview of page ${page.pageNum}"
+                                  />
+                                `,
+                                naturalWidth: page.width,
+                                maxZoom: 2.5,
+                                meta: html`<span>Page ${page.pageNum}</span>`,
+                                stageClass: "ocr-preview-stage",
+                                ariaLabel: `OCR preview of page ${page.pageNum}`,
+                              })}
                             </div>
                             <div class="p-8 bg-white">
                               <textarea

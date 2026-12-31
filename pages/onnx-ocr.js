@@ -9,6 +9,7 @@ import {
 import {
   copySplitButton,
   downloadSplitButton,
+  canvasViewer,
   showToast,
 } from "/components/action-components.js";
 import {
@@ -2829,31 +2830,35 @@ const SourcePaneView = (s) => {
         </div>
       </div>
 
-      <div
-        id="canvasContainer"
-        class="canvas-stage ${s.zoom === 'fit' ? 'fit-mode' : ''} ${s.dragOver ? 'drag-over' : ''}"
-        @dragover=${(e) => { e.preventDefault(); if (!s.dragOver) store.dispatch({ type: 'SET_DRAG_OVER', active: true }); }}
-        @dragleave=${() => store.dispatch({ type: 'SET_DRAG_OVER', active: false })}
-        @drop=${(e) => {
+      ${canvasViewer({
+        content: html`
+          <canvas id="sourceDisplayCanvas" class="${s.zoom !== 'fit' ? 'onnx-zoom-canvas' : ''}"></canvas>
+          <canvas id="overlayCanvas" @click=${actions.handleCanvasClick}></canvas>
+        `,
+        zoom: s.zoom,
+        defaultZoom: 'fit',
+        minZoom: 0.25,
+        maxZoom: 3,
+        step: 0.1,
+        naturalWidth: s.canvasSize.w,
+        onZoomChange: (zoom) => actions.setZoom(zoom),
+        meta: html`<span class="onnx-mono">${metaText}</span>`,
+        stageClass: `canvas-stage ${s.zoom === 'fit' ? 'fit-mode' : ''} ${s.dragOver ? 'drag-over' : ''}`,
+        frameClass: 'canvas-frame',
+        showReset: false,
+        showPageNav: false,
+        ariaLabel: 'OCR source document preview',
+        onStageDragOver: (e) => {
+          e.preventDefault();
+          if (!s.dragOver) store.dispatch({ type: 'SET_DRAG_OVER', active: true });
+        },
+        onStageDragLeave: () => store.dispatch({ type: 'SET_DRAG_OVER', active: false }),
+        onStageDrop: (e) => {
           e.preventDefault();
           store.dispatch({ type: 'SET_DRAG_OVER', active: false });
           if (e.dataTransfer?.files?.[0]) loadDocumentFile(e.dataTransfer.files[0]);
-        }}
-      >
-        <div class="canvas-frame" style="${s.zoom !== 'fit' && s.canvasSize.w > 0 ? `width:${Math.round(s.canvasSize.w * Number(s.zoom))}px;` : ''}">
-          <canvas id="sourceDisplayCanvas" class="${s.zoom !== 'fit' ? 'onnx-zoom-canvas' : ''}"></canvas>
-          <canvas id="overlayCanvas" @click=${actions.handleCanvasClick}></canvas>
-        </div>
-      </div>
-
-      <div class="onnx-panel-footer">
-        <span class="onnx-mono">${metaText}</span>
-        <div class="onnx-toolbar-group onnx-tight-group">
-          <button type="button" class="btn btn-flat onnx-btn-sm" @click=${() => actions.setZoom(s.zoom === 'fit' ? 0.75 : Math.max(0.25, +(Number(s.zoom) - 0.25).toFixed(2)))} title="Zoom out">−</button>
-          <button type="button" class="btn btn-flat onnx-btn-sm onnx-mono" @click=${() => actions.setZoom(s.zoom === 'fit' ? 1 : 'fit')} title="Toggle Fit / 100%">${s.zoom === 'fit' ? 'Fit' : `${Math.round(Number(s.zoom) * 100)}%`}</button>
-          <button type="button" class="btn btn-flat onnx-btn-sm" @click=${() => actions.setZoom(s.zoom === 'fit' ? 1.25 : Math.min(3, +(Number(s.zoom) + 0.25).toFixed(2)))} title="Zoom in">+</button>
-        </div>
-      </div>
+        },
+      })}
     </div>
   `;
 };

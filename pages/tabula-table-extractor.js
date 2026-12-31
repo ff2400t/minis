@@ -14,6 +14,7 @@ import {
 import {
   copySplitButton,
   downloadSplitButton,
+  canvasViewer,
   showToast,
 } from "/components/action-components.js";
 import {
@@ -28,8 +29,6 @@ import {
   iconX,
   iconRotateCcw,
   iconLayers,
-  iconZoomIn,
-  iconZoomOut,
   iconFileDown,
   iconFileUp,
   iconSave,
@@ -113,6 +112,7 @@ const initialState = {
   numPages: 1,
   currentPage: 1,
   scale: 1.15,
+  fitMode: true,
   loadingText: null,
 
   // Extraction Modes & Settings
@@ -162,7 +162,11 @@ function appReducer(state, action) {
       return { ...state, currentPage: action.payload, ocrActive: false, ocrResultMeta: null, ocrWordBoxes: [] };
 
     case 'SET_SCALE':
-      return { ...state, scale: action.payload };
+      return {
+        ...state,
+        scale: action.payload,
+        fitMode: action.fitMode ?? false
+      };
 
     case 'SET_MODE':
       return { ...state, mode: action.payload, autoMode: action.user ? false : state.autoMode };
@@ -1161,17 +1165,6 @@ async function loadPDF(source, name = 'document.pdf', options = {}) {
       payload: { name, numPages: currentPdfDoc.numPages }
     });
 
-    const page1 = await currentPdfDoc.getPage(1);
-    const viewportWrap = document.getElementById('viewportWrap');
-    if (viewportWrap) {
-      const availWidth = viewportWrap.clientWidth - 48;
-      if (availWidth > 0) {
-        const unscaled = page1.getViewport({ scale: 1.0 });
-        const fitScale = Math.min(Math.max(availWidth / unscaled.width, 0.6), 2.0);
-        store.dispatch({ type: 'SET_SCALE', payload: fitScale });
-      }
-    }
-
     await renderPage(1);
   } catch (err) {
     console.error('PDF Load Error:', err);
@@ -1181,13 +1174,35 @@ async function loadPDF(source, name = 'document.pdf', options = {}) {
   }
 }
 
+function computePageFitScale(page) {
+  const viewportWrap = document.getElementById('viewportWrap');
+  if (!viewportWrap) return null;
+  const unscaled = page.getViewport({ scale: 1.0 });
+  const wrapWidth = viewportWrap.clientWidth > 0 ? viewportWrap.clientWidth : 800;
+  const wrapHeight = viewportWrap.clientHeight > 0 ? viewportWrap.clientHeight : 480;
+  const availWidth = Math.max(100, wrapWidth - 32);
+  const availHeight = Math.max(100, wrapHeight - 32);
+  const fit = Math.min(availWidth / unscaled.width, availHeight / unscaled.height);
+  return Math.min(Math.max(fit, 0.25), 3);
+}
+
 async function renderPage(pageNum) {
   if (!currentPdfDoc) return;
   store.dispatch({ type: 'SET_LOADING', payload: `Rendering Page ${pageNum}...` });
 
   try {
     const page = await currentPdfDoc.getPage(pageNum);
-    const viewport = page.getViewport({ scale: store.getState().scale });
+    let scale = store.getState().scale;
+    if (store.getState().fitMode) {
+      const fitScale = computePageFitScale(page);
+      if (fitScale !== null) {
+        scale = fitScale;
+        if (Math.abs(fitScale - store.getState().scale) > 0.001) {
+          store.dispatch({ type: 'SET_SCALE', payload: fitScale, fitMode: true });
+        }
+      }
+    }
+    const viewport = page.getViewport({ scale });
     currentRenderedViewport = viewport;
 
     const pdfCanvas = document.getElementById('pdfCanvas');
@@ -3382,11 +3397,6 @@ const OcrBanner = (progress) => {
 };
 
 const DocumentViewport = (state, dispatch) => {
-  const pageOptions = [];
-  for (let i = 1; i <= state.numPages; i++) {
-    pageOptions.push(i);
-  }
-
   const isPageOverridden = !!pageOverrideFlags[state.currentPage];
   const hasGlobalTemplate = !!(globalColumnDividers || globalCropArea);
 
@@ -3430,47 +3440,6 @@ const DocumentViewport = (state, dispatch) => {
         </div>
 
         <div class="flex items-center gap-1.5 flex-wrap">
-          <div class="flex items-center gap-1 text-xs">
-            <span style="color: var(--text-muted);">Page</span>
-            <select
-              style="padding: 3px 8px; font-size: 0.78rem;"
-              .value=${state.currentPage}
-              @change=${(e) => {
-                const p = parseInt(e.target.value, 10);
-                dispatch({ type: "SET_PAGE", payload: p });
-                renderPage(p);
-              }}
-            >
-              ${pageOptions.map(p => html`<option value="${p}" ?selected=${p === state.currentPage}>${p} / ${state.numPages}</option>`)}
-            </select>
-          </div>
-
-          <div class="lw-segmented-control" style="width: auto;">
-            <button
-              class="lw-segmented-button inline-flex items-center justify-center"
-              style="padding: 3px 8px; font-size: 0.78rem;"
-              title="Zoom Out"
-              @click=${() => {
-                const next = Math.max(0.5, state.scale - 0.15);
-                dispatch({ type: "SET_SCALE", payload: next });
-                renderPage(state.currentPage);
-              }}
-            >${iconZoomOut(14)}</button>
-            <span style="padding: 3px 6px; font-size: 0.75rem; color: var(--text-muted); display: inline-flex; align-items: center;">
-              ${Math.round(state.scale * 100)}%
-            </span>
-            <button
-              class="lw-segmented-button inline-flex items-center justify-center"
-              style="padding: 3px 8px; font-size: 0.78rem;"
-              title="Zoom In"
-              @click=${() => {
-                const next = Math.min(2.5, state.scale + 0.15);
-                dispatch({ type: "SET_SCALE", payload: next });
-                renderPage(state.currentPage);
-              }}
-            >${iconZoomIn(14)}</button>
-          </div>
-
           <button
             class="btn btn-secondary btn-sm inline-flex items-center gap-1.5"
             title="Auto-detect table bounding box on this page"
@@ -3513,8 +3482,8 @@ const DocumentViewport = (state, dispatch) => {
         </div>
       ` : ""}
 
-      <div class="viewport-container" id="viewportWrap">
-        <div id="canvasWrapper">
+      ${canvasViewer({
+        content: html`
           <canvas id="pdfCanvas"></canvas>
           <canvas id="overlayCanvas"></canvas>
           <div id="cropBox" style="display: none;">
@@ -3527,8 +3496,37 @@ const DocumentViewport = (state, dispatch) => {
             <div class="crop-handle crop-handle-s" data-handle="s"></div>
             <div class="crop-handle crop-handle-se" data-handle="se"></div>
           </div>
-        </div>
-      </div>
+        `,
+        zoom: state.scale,
+        defaultZoom: 1,
+        minZoom: 0.25,
+        maxZoom: 3,
+        step: 0.1,
+        page: state.currentPage,
+        pageCount: state.numPages,
+        onPageChange: (p) => {
+          dispatch({ type: "SET_PAGE", payload: p });
+          renderPage(p);
+        },
+        onZoomChange: (nextZoom) => {
+          if (nextZoom === "fit") {
+            dispatch({ type: "SET_SCALE", payload: store.getState().scale, fitMode: true });
+            renderPage(store.getState().currentPage);
+            return;
+          }
+          const scale = typeof nextZoom === "number" ? nextZoom : 1;
+          dispatch({ type: "SET_SCALE", payload: scale, fitMode: false });
+          renderPage(store.getState().currentPage);
+        },
+        showFit: true,
+        showReset: false,
+        scaleContent: false,
+        stageId: "viewportWrap",
+        frameId: "canvasWrapper",
+        stageClass: "viewport-container",
+        frameStyle: "overflow:visible;border:none;",
+        ariaLabel: "PDF document page preview",
+      })}
     </div>
   `);
 };
