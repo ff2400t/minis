@@ -20,29 +20,45 @@ All AI agents and contributors must follow the architectural patterns, styling c
 ```
 ├── pages/                        # Static site root served by Cloudflare Pages
 │   ├── components/               # Shared Web Components and UI primitives
+│   │   ├── action-components.js  # Reusable action controls (copy/download/load/share split buttons, shared showToast)
 │   │   ├── app-layout.js         # Shell with Libadwaita header bar and utility drawer
 │   │   ├── batch-processor.js    # Multi-file batch queue, status & progress UI
 │   │   ├── drop-zone.js          # Drag-and-drop file upload target
+│   │   ├── icons.js              # Vendored Lucide SVG icons (37 icons via unsafeSVG)
 │   │   ├── libadwaita-ui.js      # Libadwaita UI components (lwCard, lwGroup, etc.)
 │   │   ├── simple-table.js       # Reusable data table component
 │   │   ├── status-message.js     # Banner alerts (info, success, error)
-│   │   └── ui.js                 # Legacy UI helpers (adwCard, adwGroup, etc.) — being migrated to libadwaita-ui.js
+│   │   └── theme-toggle.js       # Light/dark theme manager and persistence
+│   ├── utils/                    # Shared pure/browser utility modules
+│   │   ├── browser-utils.js      # Clipboard, Blob download, safe localStorage helpers
+│   │   ├── table-utils.js        # CSV/TSV serialization, sheet name sanitization, sequential runner
+│   │   └── xlsx-utils.js         # SheetJS export & numeric cell coercion helpers
 │   ├── vendor/                   # Vendored client libraries & TypeScript definitions
+│   │   ├── floating-ui.js        # Floating UI positioning for menus/popovers
 │   │   ├── haunted.js            # React-like hooks for Web Components
 │   │   ├── haunted.d.ts          # Haunted type definitions
-│   │   ├── lit-html.js           # lit-html templating engine
+│   │   ├── lit-html.js           # lit-html templating engine (includes unsafeSVG)
 │   │   ├── lit-html.d.ts         # lit-html type definitions
 │   │   └── nd-switch.css         # Toggle switch styling
-│   ├── data-extractor.js         # Document parser definitions (GST, TDS, Challans)
+│   ├── data-extractor.js         # Document parser engine (loads rules from extractors-config.json)
+│   ├── extractors-config.json    # External built-in extractor config (GST, TDS, Challans)
 │   ├── index.html                # Central mini-tools catalog & dashboard
 │   ├── libadwaita.css            # Standalone Libadwaita CSS library (design tokens + component styles, imports utils.css)
-│   ├── libadwaita-showcase.html  # Interactive Libadwaita component gallery
+│   ├── libadwaita-showcase.html  # Interactive Libadwaita component & icon gallery
 │   ├── utils.css                 # Helper utilities and base CSS (Tailwind-like classes)
 │   └── *.html / *.js             # Individual standalone tools
 ├── tests/                        # Node.js native test suite
-│   ├── data-parser.test.js       # Parser unit tests using node:test
-│   └── test.json                 # Test fixtures & expected outputs
+│   ├── bank-screener.test.js     # Bank statement screener engine tests
+│   ├── data-extractor.test.js    # Parser loader/validation tests
+│   ├── loader.mjs                # ESM loader mapping root-relative /utils/* paths for Node
+│   ├── onnx-table-engine.test.js # ONNX table engine unit tests
+│   ├── table-utils.test.js       # Shared table-utils tests
+│   ├── tabula-row-bands.test.js  # Row background band detection tests
+│   ├── tabula-utils.test.js      # Tabula template/sheet/continuation row tests
+│   ├── test.json                 # Test fixtures & expected outputs
+│   └── xlsx-utils.test.js        # Excel export & coercion tests (uses loader.mjs)
 ├── jsconfig.json                 # Strict JS type checking & path mapping config
+├── run-tests.sh                  # Convenience script to run the full Node test suite
 ├── wrangler.jsonc                # Cloudflare Pages deployment configuration
 └── README.md                     # General repository description
 ```
@@ -57,6 +73,8 @@ All AI agents and contributors must follow the architectural patterns, styling c
 | **HTML Templating** | [lit-html](https://lit.dev/docs/templates/overview/) | Vendored in `pages/vendor/lit-html.js`. Provides `html`, `render`, `when`, `nothing`, `classMap`, `styleMap`. |
 | **Styling & Theme** | Libadwaita CSS (`libadwaita.css`) + `utils.css` | `libadwaita.css` imports `utils.css` for all utility classes. No Tailwind CDN. |
 | **Type Checking** | JSDoc + `jsconfig.json` | Run type checking through TypeScript/VS Code JSDoc definitions (`checkJs: true`, `strict: true`). |
+| **Icons** | Vendored Lucide SVGs | `pages/components/icons.js` (ISC license, rendered via `unsafeSVG`). Prefer these over emojis in UI. |
+| **Action Components** | Consolidated split buttons & toasts | `pages/components/action-components.js` (`showToast`, `copySplitButton`, `downloadSplitButton`, `loadSplitButton`, `shareSplitButton`). |
 | **Heavy Processing Libraries** | Browser CDNs (cdnjs, unpkg, jsdelivr) | e.g. PDF.js, Tesseract.js, docx, SheetJS (xlsx), etc. |
 
 ---
@@ -108,6 +126,20 @@ Import and compose declarative UI elements rather than writing custom HTML table
 - `lwMenuSeparator()`: Menu separator.
 - `lwWrapBox(children)`: Flow layout container for chip-like items.
 - `lwWrapBoxItem(icon, label, onClick, selected)`: Chip item inside a wrap box.
+
+### 4.2.1. Consolidated Action Components ([`pages/components/action-components.js`](file:///data/data/com.termux/files/home/repo/minis/pages/components/action-components.js))
+Reusable "form & function" controls built on `lwSplitButton` and `lwMenuItem`:
+- `showToast(message, type, duration)`: Shared floating toast manager rendered into a dedicated `.lw-toast-container[data-action-toasts]` host on `document.body`, with 1-second duplicate-message suppression and identical-toast replacement. Do not create per-page `showToast()` helpers.
+- `copySplitButton(data, options)`: Primary copy action + format menu (`plain`, `csv`, `tsv`, `json`).
+- `downloadSplitButton(data, options)`: Primary download action + format menu (`csv`, `tsv`, `json`, `txt`, `xlsx`).
+- `loadSplitButton(options)`: Clipboard paste, file upload, and optional sample data loader.
+- `shareSplitButton(options)`: Print/Save PDF, Web Share (with clipboard fallback), copy link, and copy text.
+- Data helpers: `toRows(data)`, `dataToCopyFormat(data, format)`, `downloadDataInFormat(data, format, options)`, `COPY_FORMAT_META`, `DOWNLOAD_FORMAT_META`.
+
+### 4.2.2. Icons ([`pages/components/icons.js`](file:///data/data/com.termux/files/home/repo/minis/pages/components/icons.js))
+Use vendored Lucide SVG icons instead of emojis across tools, menus, buttons, and showcase pages:
+- `renderIcon(name, size = 16, className = "")` or named helpers such as `iconCopy(15)`, `iconDownload(15)`, `iconUpload(15)`, `iconPrinter(15)`, `iconShare2(15)`, `iconRotateCcw(15)`, `iconZoomIn(14)`, `iconZoomOut(14)`, etc.
+- Rendered with `unsafeSVG` from `/vendor/lit-html.js` so SVG elements stay in the SVG namespace.
 
 ### 4.3. Standard Element Classes
 - **Buttons**:
@@ -268,6 +300,9 @@ The following patterns are explicitly forbidden in this repo. They cause crashes
 - **Tailwind CDN in HTML entry files**: Do not add `<script src="https://cdn.tailwindcss.com"></script>`. `libadwaita.css` imports `utils.css`, which provides all Tailwind-like utility classes (`.flex`, `.p-4`, `.text-blue-600`, etc.).
 - **Module-scoped heavy library imports**: Do not load PDF.js, Tesseract.js, SheetJS, or similar CDN scripts at module scope if the user may never use that feature. Lazy-load them inside event handlers to improve initial paint time.
 - **Inline ad-hoc styles**: Never write custom CSS that duplicates Libadwaita tokens. Use CSS variables from `libadwaita.css` (e.g. `var(--adw-card-bg)`, `var(--adw-accent-bg)`) instead of hardcoded hex colors.
+- **Legacy CSS classes**: Use `.lw-segmented-control` / `.lw-segmented-button` (not removed `.segmented-control` / `.segmented-button`).
+- **Emojis in UI**: Avoid emojis in components, toolbars, buttons, and showcase pages. Use vendored Lucide SVG icons from `/components/icons.js`.
+- **Per-page `showToast()` implementations**: Always import `showToast` from `/components/action-components.js` instead of re-implementing toast queues per tool.
 - **Skipping dashboard registration**: Every new `.html` tool added under `pages/` must be linked from `pages/index.html`.
 - **Relative vendor paths**: Imports must use root-relative paths like `/vendor/lit-html.js`, never `./vendor/` or `../../vendor/`, because Cloudflare Pages serves from the root.
 
@@ -280,9 +315,9 @@ Tests use the built-in Node.js test runner.
 
 **Recommended — use the test runner script:**
 ```bash
-./run-tests.sh              # Run all tests
-./run-tests.sh data-parser  # Run only tests matching "data-parser"
-./run-tests.sh xlsx-utils   # Run only tests matching "xlsx-utils"
+bash run-tests.sh              # Run all tests (portable across Termux/Linux)
+bash run-tests.sh data-extractor
+bash run-tests.sh xlsx-utils
 ```
 
 **Manual — run Node directly:**
@@ -298,10 +333,13 @@ node --experimental-loader tests/loader.mjs --test tests/xlsx-utils.test.js
 **Test files:**
 | File | What it tests | Notes |
 |------|--------------|-------|
-| `tests/data-parser.test.js` | Built-in parsers in `pages/data-extractor.js` | Tests parse GST/TDS/Challan PDF receipts; fixtures in `tests/test.json` |
-| `tests/xlsx-utils.test.js` | `pages/utils/xlsx-utils.js` (Excel export coercion) | Requires `--experimental-loader tests/loader.mjs` |
-| `tests/tabula-utils.test.js` | `pages/utils/table-utils.js` | |
-| `tests/tabula-row-bands.test.js` | `pages/tabula-row-bands.js` | |
+| `tests/bank-screener.test.js` | `pages/bank-screener-engine.js` | Amount/date parsing, column detection, screening rules |
+| `tests/data-extractor.test.js` | `pages/data-extractor.js` | `loadBuiltInParsers` validation & error handling |
+| `tests/onnx-table-engine.test.js` | `pages/onnx-table-engine.js` | Escaping, number parsing, reading order, CER, table building |
+| `tests/table-utils.test.js` | `pages/utils/table-utils.js` | Extension stripping, sheet names, CSV/TSV, `runSequential` |
+| `tests/tabula-row-bands.test.js` | `pages/tabula-row-bands.js` | PDF fill color normalization & row background band detection |
+| `tests/tabula-utils.test.js` | `pages/tabula-utils.js` | Sheet names, template JSON build/parse, continuation rows |
+| `tests/xlsx-utils.test.js` | `pages/utils/xlsx-utils.js` | Excel export & cell coercion (requires `--experimental-loader tests/loader.mjs`) |
 
 When updating document extraction rules or regexes in `pages/data-extractor.js`, verify existing fixtures and add new test cases in [`tests/test.json`](file:///data/data/com.termux/files/home/repo/minis/tests/test.json).
 
