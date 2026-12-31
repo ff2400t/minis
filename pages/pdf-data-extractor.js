@@ -1456,8 +1456,8 @@ function App() {
   return html`
     <app-layout title="Universal Data Extractor">
       <div class="relative space-y-6">
-        ${lwCard(lwToolbar({
-          left: lwSegmentedControl([
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          ${lwSegmentedControl([
             {
               label: html`
                 <span class="inline-flex items-center gap-1.5">
@@ -1488,48 +1488,8 @@ function App() {
               active: activeTab === "texts",
               onClick: () => dispatchApp({ type: "SET_ACTIVE_TAB", payload: "texts" }),
             },
-          ], "min(100%, 620px)"),
-          right: lwMenuButton(
-            "View",
-            html`
-              ${lwMenuSection("View Settings", html`
-                ${lwMenuCheckItem(
-                  "Inline Metadata",
-                  inlineMetadata,
-                  () => dispatchApp({ type: "SET_INLINE_METADATA", payload: !inlineMetadata }),
-                )}
-                ${lwMenuCheckItem(
-                  "No Duplicate Headers",
-                  excludeRepeatHeaders,
-                  () => dispatchApp({ type: "SET_EXCLUDE_REPEAT_HEADERS", payload: !excludeRepeatHeaders }),
-                )}
-                ${lwMenuCheckItem(
-                  "Hide Source File",
-                  excludeFileNameRow,
-                  () => dispatchApp({ type: "SET_EXCLUDE_FILE_NAME_ROW", payload: !excludeFileNameRow }),
-                )}
-              `)}
-              ${lwMenuSeparator()}
-              ${lwMenuSection("Display Options", html`
-                ${lwMenuCheckItem(
-                  "Show Details",
-                  isTableVisible,
-                  () => dispatchApp({ type: "SET_IS_TABLE_VISIBLE", payload: !isTableVisible }),
-                )}
-                ${lwMenuCheckItem(
-                  "Summary Table",
-                  isConsolidatedVisible,
-                  () => dispatchApp({ type: "SET_IS_CONSOLIDATED_VISIBLE", payload: !isConsolidatedVisible }),
-                )}
-              `)}
-            `,
-            {
-              icon: iconSlidersHorizontal(15),
-              placement: "bottom-end",
-              buttonClass: "btn btn-secondary btn-sm",
-            },
-          ),
-        }))}
+          ], "100%")}
+        </div>
 
         ${renderStatus(status)}
 
@@ -1586,6 +1546,7 @@ function App() {
             () =>
               renderResults(
                 isTableVisible,
+                dispatchApp,
                 isConsolidatedVisible,
                 consolidatedTables,
                 documents,
@@ -1773,6 +1734,7 @@ function renderControls(
 
 /**
  * @param {boolean} isTableVisible
+ * @param {(action: { type: string, payload: any }) => void} dispatchApp
  * @param {boolean} isConsolidatedVisible
  * @param {ConsolidatedTable[]} consolidatedTables
  * @param {Docs[]} documents
@@ -1782,6 +1744,7 @@ function renderControls(
  */
 function renderResults(
   isTableVisible,
+  dispatchApp,
   isConsolidatedVisible,
   consolidatedTables,
   documents,
@@ -1802,6 +1765,46 @@ function renderResults(
           title: "Extraction Output",
           subtitle: "Copy or export the extracted dataset.",
           right: html`
+            ${lwMenuButton(
+              "View",
+              html`
+                ${lwMenuSection("View Settings", html`
+                  ${lwMenuCheckItem(
+                    "Inline Metadata",
+                    inlineMetadata,
+                    () => dispatchApp({ type: "SET_INLINE_METADATA", payload: !inlineMetadata }),
+                  )}
+                  ${lwMenuCheckItem(
+                    "No Duplicate Headers",
+                    excludeRepeatHeaders,
+                    () => dispatchApp({ type: "SET_EXCLUDE_REPEAT_HEADERS", payload: !excludeRepeatHeaders }),
+                  )}
+                  ${lwMenuCheckItem(
+                    "Hide Source File",
+                    excludeFileNameRow,
+                    () => dispatchApp({ type: "SET_EXCLUDE_FILE_NAME_ROW", payload: !excludeFileNameRow }),
+                  )}
+                `)}
+                ${lwMenuSeparator()}
+                ${lwMenuSection("Display Options", html`
+                  ${lwMenuCheckItem(
+                    "Show Details",
+                    isTableVisible,
+                    () => dispatchApp({ type: "SET_IS_TABLE_VISIBLE", payload: !isTableVisible }),
+                  )}
+                  ${lwMenuCheckItem(
+                    "Summary Table",
+                    isConsolidatedVisible,
+                    () => dispatchApp({ type: "SET_IS_CONSOLIDATED_VISIBLE", payload: !isConsolidatedVisible }),
+                  )}
+                `)}
+              `,
+              {
+                icon: iconSlidersHorizontal(15),
+                placement: "bottom-end",
+                buttonClass: "btn btn-secondary btn-sm",
+              },
+            )}
             ${copySplitButton(detailedData, {
               label: "Copy Details",
               defaultFormat: "tsv",
