@@ -360,3 +360,4 @@ Type checking is powered by TypeScript via JSDoc and [`jsconfig.json`](file:///d
 3. **Keep `pages/index.html` Synchronized**: Any new `.html` tool added under `pages/` must be cataloged in the dashboard.
 4. **Preserve Absolute Vendor Paths**: Imports must use root-relative paths like `/vendor/lit-html.js` and `/vendor/haunted.js` because pages are served from the root of Cloudflare Pages.
 5. **Always Keep Documented Tests Passing**: Verify test regressions in `tests/` whenever changing parsing logic.
+6. **Do Not Commit Unless Explicitly Asked**: Never create git commits automatically. Leave changes uncommitted until the user explicitly asks you to commit.

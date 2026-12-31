@@ -317,15 +317,29 @@ function generateConsolidatedTables(metadataList) {
 }
 
 /**
- * Build a rectangular export dataset for detailed output.
+ * Group documents by document type, preserving first-seen order.
  * @param {Docs[]} documents
+ * @returns {Array<{ docType: string, docs: Docs[] }>}
+ */
+function groupDocumentsByType(documents) {
+  /** @type {Map<string, Docs[]>} */
+  const groups = new Map();
+  for (const doc of Array.isArray(documents) ? documents : []) {
+    const docType = doc.docType || "Unknown";
+    if (!groups.has(docType)) groups.set(docType, []);
+    groups.get(docType).push(doc);
+  }
+  return Array.from(groups.entries()).map(([docType, docs]) => ({ docType, docs }));
+}
+
+/**
+ * Build one table matrix for a group of documents of the same type.
+ * @param {Docs[]} docs
  * @param {boolean} inlineMetadata
- * @param {{ includeFileName?: boolean }} [options]
+ * @param {boolean} includeFileName
  * @returns {any[][]}
  */
-function buildDetailedExportData(documents, inlineMetadata, options = {}) {
-  const docs = Array.isArray(documents) ? documents : [];
-  const includeFileName = options.includeFileName !== false;
+function buildDetailedGroupData(docs, inlineMetadata, includeFileName = true) {
   /** @type {string[]} */
   const tableHeaders = [];
   /** @type {string[]} */
@@ -342,7 +356,6 @@ function buildDetailedExportData(documents, inlineMetadata, options = {}) {
     }
   }
   const headers = [
-    "Document Type",
     ...(includeFileName ? ["Source File"] : []),
     ...tableHeaders,
     ...metaKeys,
@@ -350,7 +363,6 @@ function buildDetailedExportData(documents, inlineMetadata, options = {}) {
   const rows = [];
   for (const doc of docs) {
     const docRows = Array.isArray(doc.rows) ? doc.rows : [];
-    if (!docRows.length) continue;
     const docHeaders = Array.isArray(doc.headers) ? doc.headers : [];
     for (const row of docRows) {
       /** @type {Record<string, any>} */
@@ -359,7 +371,6 @@ function buildDetailedExportData(documents, inlineMetadata, options = {}) {
         byHeader[String(h)] = row?.[i] ?? "";
       });
       rows.push([
-        doc.docType || "",
         ...(includeFileName ? [doc.fileName || ""] : []),
         ...tableHeaders.map((h) => byHeader[h] ?? ""),
         ...metaKeys.map((k) => doc.metadata?.[k] ?? ""),
@@ -367,6 +378,31 @@ function buildDetailedExportData(documents, inlineMetadata, options = {}) {
     }
   }
   return [headers, ...rows];
+}
+
+/**
+ * Build a grouped export dataset for detailed output.
+ * When multiple document types exist, each type is preceded by a heading row
+ * with no per-row document type column. Single-type exports omit the heading.
+ * @param {Docs[]} documents
+ * @param {boolean} inlineMetadata
+ * @param {{ includeFileName?: boolean }} [options]
+ * @returns {any[][]}
+ */
+function buildDetailedExportData(documents, inlineMetadata, options = {}) {
+  const includeFileName = options.includeFileName !== false;
+  const groups = groupDocumentsByType(documents);
+  /** @type {any[][]} */
+  const output = [];
+  const includeHeadings = groups.length > 1;
+  groups.forEach((group, index) => {
+    if (includeHeadings) {
+      if (index > 0) output.push([]);
+      output.push([group.docType]);
+    }
+    output.push(...buildDetailedGroupData(group.docs, inlineMetadata, includeFileName));
+  });
+  return output;
 }
 
 /**
@@ -378,7 +414,6 @@ function buildDetailedExportData(documents, inlineMetadata, options = {}) {
 function buildMetadataDisplayData(documents, includeFileName = true) {
   const docs = Array.isArray(documents) ? documents : [];
   const headers = [
-    "Document Type",
     ...(includeFileName ? ["Source File"] : []),
     "Field",
     "Value",
@@ -388,7 +423,6 @@ function buildMetadataDisplayData(documents, includeFileName = true) {
     const entries = Object.entries(doc.metadata || {});
     for (const [field, value] of entries) {
       rows.push([
-        doc.docType || "",
         ...(includeFileName ? [doc.fileName || ""] : []),
         field,
         value,
@@ -526,64 +560,46 @@ const renderConsolidatedSummary = (
 const renderDetailedTable = (
   /** @type {Docs[]} */ documents,
   /** @type {boolean} */ inlineMetadata,
-  /** @type {boolean} */ excludeRepeatHeaders = false,
   /** @type {boolean} */ excludeFileNameRow = false,
 ) => {
   if (!documents || documents.length === 0) return nothing;
 
-  const metadataData = !inlineMetadata
-    ? buildMetadataDisplayData(documents, !excludeFileNameRow)
-    : null;
-  const hasMetadata = Boolean(metadataData && metadataData.length > 1);
-  const metadataBlock = hasMetadata
-    ? html`
-      <div class="mb-4">
-        <h4 class="text-xs font-bold de-muted uppercase tracking-wide mb-2 px-1">Extracted Metadata</h4>
-        <simple-table .data=${metadataData}></simple-table>
-      </div>
-    `
-    : nothing;
-
-  if (excludeRepeatHeaders) {
-    const data = buildDetailedExportData(documents, inlineMetadata, {
-      includeFileName: !excludeFileNameRow,
-    });
-    return html`
-      <div class="mt-6">
-        <h3 class="de-detail-title">Detailed Extraction</h3>
-        ${metadataBlock}
-        <simple-table .data=${data}></simple-table>
-      </div>
-    `;
-  }
+  const includeFileName = !excludeFileNameRow;
+  const groups = groupDocumentsByType(documents);
 
   return html`
-    <div class="mt-6 space-y-4">
+    <div class="mt-6 space-y-6">
       <h3 class="de-detail-title">Detailed Extraction</h3>
-      ${metadataBlock}
-      ${documents.map((doc) => {
-        const metaKeys = inlineMetadata ? Object.keys(doc.metadata || {}) : [];
-        const headers = [...(doc.headers || []), ...metaKeys];
-        const rows = (doc.rows || []).map((row) => [
-          ...(row || []),
-          ...metaKeys.map((key) => doc.metadata?.[key] ?? ""),
-        ]);
+      ${groups.map((group) => {
+        const data = buildDetailedGroupData(group.docs, inlineMetadata, includeFileName);
+        const hasRows = group.docs.some((doc) => (doc.rows || []).length > 0);
+        const metadataData = !inlineMetadata
+          ? buildMetadataDisplayData(group.docs, includeFileName)
+          : null;
+        const hasMetadata = Boolean(metadataData && metadataData.length > 1);
         return html`
           <div>
-            ${!excludeFileNameRow
+            <h4 class="text-sm font-bold de-accent-text uppercase tracking-tight mb-2 px-1">
+              ${group.docType}
+            </h4>
+            ${hasMetadata
               ? html`
-                <div class="text-xs de-muted mb-1 px-1">
-                  Source: <span class="font-semibold">${doc.fileName}</span> (${doc.docType})
+                <div class="mb-3">
+                  <div class="text-xs font-bold de-muted uppercase tracking-wide mb-2 px-1">Metadata</div>
+                  <simple-table .data=${metadataData}></simple-table>
                 </div>
               `
               : nothing}
-            <simple-table .data=${[headers, ...rows]}></simple-table>
+            ${hasRows
+              ? html`<simple-table .data=${data}></simple-table>`
+              : nothing}
           </div>
         `;
       })}
     </div>
   `;
 };
+
 // --- Haunted Component (Main Application) ---
 
 // some useless stuff that will help withtype inference
@@ -600,7 +616,6 @@ const consolidatedMetadataInitial = [];
  * @property {boolean} isTableVisible
  * @property {boolean} isConsolidatedVisible
  * @property {boolean} inlineMetadata
- * @property {boolean} excludeRepeatHeaders
  * @property {boolean} excludeFileNameRow
  * @property {PasswordModalState} passwordModal
  * @property {string} savedPassword
@@ -620,8 +635,7 @@ const initialAppState = {
   isTableVisible: true,
   isConsolidatedVisible: true,
   inlineMetadata: true,
-  excludeRepeatHeaders: true,
-  excludeFileNameRow: true,
+  excludeFileNameRow: false,
   passwordModal: INITIAL_MODAL_STATE,
   savedPassword: "",
   activeTab: "home",
@@ -650,8 +664,6 @@ function appReducer(state, action) {
       return { ...state, isConsolidatedVisible: action.payload };
     case "SET_INLINE_METADATA":
       return { ...state, inlineMetadata: action.payload };
-    case "SET_EXCLUDE_REPEAT_HEADERS":
-      return { ...state, excludeRepeatHeaders: action.payload };
     case "SET_EXCLUDE_FILE_NAME_ROW":
       return { ...state, excludeFileNameRow: action.payload };
     case "SET_PASSWORD_MODAL": // Payload replaces the whole object
@@ -1186,7 +1198,6 @@ function App() {
     isTableVisible,
     isConsolidatedVisible,
     inlineMetadata,
-    excludeRepeatHeaders,
     excludeFileNameRow,
     passwordModal,
     savedPassword,
@@ -1551,7 +1562,6 @@ function App() {
                 consolidatedTables,
                 documents,
                 inlineMetadata,
-                excludeRepeatHeaders,
                 excludeFileNameRow,
               ),
           )}
@@ -1739,7 +1749,6 @@ function renderControls(
  * @param {ConsolidatedTable[]} consolidatedTables
  * @param {Docs[]} documents
  * @param {boolean} inlineMetadata
- * @param {boolean | undefined} excludeRepeatHeaders
  * @param {boolean | undefined} excludeFileNameRow
  */
 function renderResults(
@@ -1749,7 +1758,6 @@ function renderResults(
   consolidatedTables,
   documents,
   inlineMetadata,
-  excludeRepeatHeaders,
   excludeFileNameRow,
 ) {
   const detailedData = buildDetailedExportData(documents, inlineMetadata, {
@@ -1775,13 +1783,8 @@ function renderResults(
                     () => dispatchApp({ type: "SET_INLINE_METADATA", payload: !inlineMetadata }),
                   )}
                   ${lwMenuCheckItem(
-                    "No Duplicate Headers",
-                    excludeRepeatHeaders,
-                    () => dispatchApp({ type: "SET_EXCLUDE_REPEAT_HEADERS", payload: !excludeRepeatHeaders }),
-                  )}
-                  ${lwMenuCheckItem(
-                    "Hide Source File",
-                    excludeFileNameRow,
+                    "Show Source File",
+                    !excludeFileNameRow,
                     () => dispatchApp({ type: "SET_EXCLUDE_FILE_NAME_ROW", payload: !excludeFileNameRow }),
                   )}
                 `)}
@@ -1829,7 +1832,6 @@ function renderResults(
         renderDetailedTable(
           documents,
           inlineMetadata,
-          excludeRepeatHeaders,
           excludeFileNameRow,
         ), () =>
         html`
