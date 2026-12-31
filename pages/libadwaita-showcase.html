@@ -52,6 +52,8 @@
       lwPathBar,
       lwCarousel,
       lwSpinner,
+      lwToolbar,
+      lwToolbarDivider,
       lwHeaderBar,
       lwHeaderBarButton,
       lwWrapBox,
@@ -65,7 +67,13 @@
       shareSplitButton,
       canvasViewer,
     } from "/components/action-components.js";
-    import { ICON_PATHS, renderIcon } from "/components/icons.js";
+    import {
+      ICON_PATHS,
+      renderIcon,
+      iconCopy,
+      iconDownload,
+      iconSearch,
+    } from "/components/icons.js";
 
     const VIEWER_SAMPLE_IMAGE = `data:image/svg+xml;utf8,${encodeURIComponent(`
       <svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
@@ -117,6 +125,7 @@
       /* Showcase Category Filter */
       const [activeCategory, setActiveCategory] = useState("All");
       const [viewerPage, setViewerPage] = useState(1);
+      const [viewerMarked, setViewerMarked] = useState(false);
 
       /* Menu Check & Radio state */
       const [menuChecks, setMenuChecks] = useState({
@@ -264,7 +273,7 @@
       ];
 
       return html`
-        <app-layout title="Libadwaita Showcase" utility-open>
+        <app-layout title="Libadwaita Showcase">
           ${when(showBanner, () => lwBanner(`This is a ${bannerType} banner!`, bannerType, () => setShowBanner(false)))}
 
           <div class="max-w-4xl mx-auto p-6 lg:p-12 space-y-12">
@@ -867,13 +876,51 @@
                   </div>
                 </div>
 
+                <!-- Toolbar Row -->
+                <div class="space-y-4">
+                  <div class="space-y-1 px-2">
+                    <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest">Toolbar Row</h4>
+                    <p class="text-xs text-slate-500">
+                      <code>lwToolbar()</code> provides a consistent action bar row with a left
+                      metadata group and right-aligned actions for tool pages.
+                    </p>
+                  </div>
+                  ${lwCard(html`
+                    ${lwToolbar({
+                      left: html`
+                        <span class="lw-toolbar-title">sample-report.pdf</span>
+                        ${lwBadge("12 pages")}
+                        ${lwBadge("Ready")}
+                        ${lwToolbarDivider()}
+                        <span class="text-xs text-slate-500">Updated just now</span>
+                      `,
+                      right: html`
+                        ${lwMenuButton(
+                          "More",
+                          html`
+                            ${lwMenuItem("Rename", () => showToast("Sample toolbar: rename", "info"))}
+                            ${lwMenuItem("Download", () => showToast("Sample toolbar: download started", "success"), false, iconDownload(15))}
+                          `,
+                          { placement: "bottom-end" }
+                        )}
+                        <button
+                          type="button"
+                          class="btn btn-primary"
+                          @click="${() => showToast("Sample toolbar: extracted", "success")}"
+                        >Extract Data</button>
+                      `,
+                    })}
+                  `)}
+                </div>
+
                 <!-- Composite Canvas Viewer -->
                 <div class="space-y-4">
                   <div class="space-y-1 px-2">
                     <h4 class="text-xs font-bold text-slate-400 uppercase tracking-widest">Composite Canvas Viewer</h4>
                     <p class="text-xs text-slate-500">
-                      <code>canvasViewer()</code> combines a preview stage, zoom controls, page navigation,
-                      metadata, and extra toolbar actions into one reusable component.
+                      <code>canvasViewer()</code> combines a preview stage, page-fit zoom controls, page
+                      navigation, metadata, and extra toolbar actions into one reusable component.
+                      Try the sample toolbar actions below.
                     </p>
                   </div>
                   ${lwCard(html`
@@ -890,7 +937,33 @@
                       page: viewerPage,
                       pageCount: 3,
                       onPageChange: setViewerPage,
-                      meta: html`<span>sample-document.pdf — page ${viewerPage} of 3</span>`,
+                      meta: html`<span>sample-document.pdf — page ${viewerPage} of 3${viewerMarked ? " — marked" : ""}</span>`,
+                      toolbarExtra: html`
+                        <div class="flex items-center gap-1">
+                          <button
+                            type="button"
+                            class="lw-canvas-viewer-btn ${viewerMarked ? "is-active" : ""}"
+                            title="${viewerMarked ? "Clear selection" : "Mark page"}"
+                            aria-label="Toggle page mark"
+                            aria-pressed="${viewerMarked ? "true" : "false"}"
+                            @click="${() => setViewerMarked((v) => !v)}"
+                          >${iconSearch(14)}</button>
+                          <button
+                            type="button"
+                            class="lw-canvas-viewer-btn"
+                            title="Copy page text"
+                            aria-label="Copy page text"
+                            @click="${() => showToast("Sample toolbar: copied page text", "success")}"
+                          >${iconCopy(14)}</button>
+                          <button
+                            type="button"
+                            class="lw-canvas-viewer-btn"
+                            title="Download PDF"
+                            aria-label="Download PDF"
+                            @click="${() => showToast("Sample toolbar: download started", "info")}"
+                          >${iconDownload(14)}</button>
+                        </div>
+                      `,
                     })}
                   `)}
                 </div>
@@ -975,7 +1048,7 @@
             <div class="p-4 rounded-2xl border border-slate-200 space-y-2">
               <p class="text-xs font-bold uppercase tracking-wider text-slate-400">About utility slot</p>
               <p class="text-xs text-slate-500 leading-relaxed">
-                This sidebar uses <code>&lt;div slot="utility"&gt;</code> inside <code>&lt;app-layout utility-open&gt;</code>. Toggle it anytime with the sidebar button in the top-right header bar.
+                This sidebar uses <code>&lt;div slot="utility"&gt;</code> inside <code>&lt;app-layout&gt;</code> and is closed by default. Toggle it anytime with the sidebar button in the top-right header bar.
               </p>
             </div>
           </div>

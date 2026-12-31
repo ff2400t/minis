@@ -7,6 +7,7 @@ import {
   lwGroup,
   lwSegmentedControl,
   lwSpinner,
+  lwToolbar,
 } from "/components/libadwaita-ui.js";
 
 import "/components/drop-zone.js";
@@ -661,13 +662,13 @@ function PdfReorderer() {
               ${lwGroup(
                 "Document",
                 lwCard(html`
-                  <div class="p-4 space-y-4">
-                    <div class="pdf-toolbar-row">
-                      <div class="pdf-toolbar-group">
-                        <span class="pdf-file-name">${state.fileName}</span>
-                        ${lwBadge(`${totalPages} page${totalPages === 1 ? "" : "s"}`)}
-                        ${lwBadge(`${selectedCount} selected`)}
-                      </div>
+                  ${lwToolbar({
+                    left: html`
+                      <span class="lw-toolbar-title">${state.fileName}</span>
+                      ${lwBadge(`${totalPages} page${totalPages === 1 ? "" : "s"}`)}
+                      ${lwBadge(`${selectedCount} selected`)}
+                    `,
+                    right: html`
                       <button
                         type="button"
                         class="btn btn-secondary"
@@ -676,71 +677,71 @@ function PdfReorderer() {
                       >
                         Open Another PDF
                       </button>
-                    </div>
+                    `,
+                  })}
 
-                    <div class="pdf-toolbar-row">
-                      <div class="pdf-toolbar-group">
-                        ${lwSegmentedControl(
-                          [
-                            {
-                              label: "Reorder",
-                              active: state.mode === "reorder",
-                              onClick: () =>
-                                dispatch({ type: "SET_MODE", mode: "reorder" }),
-                            },
-                            {
-                              label: "Select",
-                              active: state.mode === "select",
-                              onClick: () =>
-                                dispatch({ type: "SET_MODE", mode: "select" }),
-                            },
-                          ],
-                          "180px",
-                        )}
+                  ${lwToolbar({
+                    className: "border-t",
+                    left: html`
+                      ${lwSegmentedControl(
+                        [
+                          {
+                            label: "Reorder",
+                            active: state.mode === "reorder",
+                            onClick: () =>
+                              dispatch({ type: "SET_MODE", mode: "reorder" }),
+                          },
+                          {
+                            label: "Select",
+                            active: state.mode === "select",
+                            onClick: () =>
+                              dispatch({ type: "SET_MODE", mode: "select" }),
+                          },
+                        ],
+                        "180px",
+                      )}
 
-                        <button
-                          type="button"
-                          class="btn btn-secondary"
-                          @click="${() => dispatch({ type: "SELECT_ALL" })}"
-                        >
-                          Select All
-                        </button>
-                        <button
-                          type="button"
-                          class="btn btn-secondary"
-                          @click="${() => dispatch({ type: "CLEAR_SELECTION" })}"
-                        >
-                          Clear
-                        </button>
-                        <button
-                          type="button"
-                          class="btn btn-secondary"
-                          @click="${() => dispatch({ type: "RESET_ORDER" })}"
-                        >
-                          Reset Order
-                        </button>
-                      </div>
-
-                      <div class="pdf-toolbar-group">
-                        <button
-                          type="button"
-                          class="btn btn-primary"
-                          ?disabled="${selectedCount === 0 || state.exporting}"
-                          @click="${handleExportPdf}"
-                        >
-                          ${state.exporting ? "Exporting…" : "Export PDF"}
-                        </button>
-                        <button
-                          type="button"
-                          class="btn btn-secondary"
-                          ?disabled="${selectedCount === 0 || state.exporting}"
-                          @click="${handleExportImages}"
-                        >
-                          Export PNGs
-                        </button>
-                      </div>
-                    </div>
-                  </div>
+                      <button
+                        type="button"
+                        class="btn btn-secondary"
+                        @click="${() => dispatch({ type: "SELECT_ALL" })}"
+                      >
+                        Select All
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-secondary"
+                        @click="${() => dispatch({ type: "CLEAR_SELECTION" })}"
+                      >
+                        Clear
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-secondary"
+                        @click="${() => dispatch({ type: "RESET_ORDER" })}"
+                      >
+                        Reset Order
+                      </button>
+                    `,
+                    right: html`
+                      <button
+                        type="button"
+                        class="btn btn-primary"
+                        ?disabled="${selectedCount === 0 || state.exporting}"
+                        @click="${handleExportPdf}"
+                      >
+                        ${state.exporting ? "Exporting…" : "Export PDF"}
+                      </button>
+                      <button
+                        type="button"
+                        class="btn btn-secondary"
+                        ?disabled="${selectedCount === 0 || state.exporting}"
+                        @click="${handleExportImages}"
+                      >
+                        Export PNGs
+                      </button>
+                    `,
+                  })}
                 `),
               )}
 

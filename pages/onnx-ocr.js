@@ -5,6 +5,7 @@ import {
   lwGroup,
   lwRow,
   lwDialog,
+  lwToolbar,
 } from "/components/libadwaita-ui.js";
 import {
   copySplitButton,
@@ -2681,31 +2682,32 @@ const EngineBarView = (s) => {
 
   return html`
     ${lwCard(html`
-      <div class="onnx-model-bar">
-        <div class="onnx-model-controls">
-          <select
-            class="onnx-model-select"
-            aria-label="Select OCR model"
-            .value=${modelValue}
-            @change=${handleModelChange}
-          >
-            <option value="indra-tiny">Indra Tiny (~0.98 MB)</option>
-            <option value="indra-ocr">Indra OCR (~16 MB+)</option>
-            <option value="pp-ocr-v6:tiny">PP-OCRv6 Tiny (~6 MB)</option>
-            <option value="pp-ocr-v6:small">PP-OCRv6 Small (~31 MB)</option>
-            <option value="pp-ocr-v6:medium">PP-OCRv6 Medium (~138 MB)</option>
-          </select>
-          <button
-            type="button"
-            class="onnx-help-btn"
-            title="Model Details &amp; Help"
-            aria-label="Open model details help"
-            @click=${() => actions.setHelpModal(true)}
-          >i</button>
-          <span class=${activeBadge.cls}>${activeBadge.text}</span>
-        </div>
-
-        <div class="onnx-toolbar-group">
+      ${lwToolbar({
+        left: html`
+          <div class="onnx-model-controls">
+            <select
+              class="onnx-model-select"
+              aria-label="Select OCR model"
+              .value=${modelValue}
+              @change=${handleModelChange}
+            >
+              <option value="indra-tiny">Indra Tiny (~0.98 MB)</option>
+              <option value="indra-ocr">Indra OCR (~16 MB+)</option>
+              <option value="pp-ocr-v6:tiny">PP-OCRv6 Tiny (~6 MB)</option>
+              <option value="pp-ocr-v6:small">PP-OCRv6 Small (~31 MB)</option>
+              <option value="pp-ocr-v6:medium">PP-OCRv6 Medium (~138 MB)</option>
+            </select>
+            <button
+              type="button"
+              class="onnx-help-btn"
+              title="Model Details &amp; Help"
+              aria-label="Open model details help"
+              @click=${() => actions.setHelpModal(true)}
+            >i</button>
+            <span class=${activeBadge.cls}>${activeBadge.text}</span>
+          </div>
+        `,
+        right: html`
           ${s.isBusy
             ? html`<button type="button" class="btn btn-destructive onnx-btn-bar" @click=${actions.cancelRun}>Cancel</button>`
             : html`
@@ -2721,8 +2723,8 @@ const EngineBarView = (s) => {
           <button type="button" class="btn btn-secondary onnx-btn-bar" ?disabled=${s.isBusy} @click=${actions.compareAll}>
             Compare
           </button>
-        </div>
-      </div>
+        `,
+      })}
 
       ${s.activeEngine === 'indra-ocr'
         ? html`
@@ -2754,8 +2756,8 @@ const SampleStripView = (s) => {
   const activeSampleVal = s.customImageLabel ? '' : s.activeSampleId;
   return html`
     <div class="onnx-panel">
-      <div class="onnx-toolbar">
-        <div class="onnx-toolbar-group">
+      ${lwToolbar({
+        left: html`
           <span class="text-xs font-semibold onnx-muted uppercase">Document</span>
           <select
             class="onnx-sample-select"
@@ -2775,8 +2777,8 @@ const SampleStripView = (s) => {
           ${Object.keys(s.pageResults || {}).length > 1
             ? html`<span class="onnx-mono text-xs onnx-muted">✓ ${Object.keys(s.pageResults).length} pages processed</span>`
             : nothing}
-        </div>
-        <div class="onnx-toolbar-group">
+        `,
+        right: html`
           ${s.pdfPageCount > 1
             ? html`
                 <div class="onnx-toolbar-group onnx-tight-group">
@@ -2794,8 +2796,8 @@ const SampleStripView = (s) => {
               e.target.value = '';
             }} />
           </label>
-        </div>
-      </div>
+        `,
+      })}
     </div>
   `;
 };

@@ -10,6 +10,8 @@ import {
   lwMenuItem,
   lwMenuSection,
   lwMenuSeparator,
+  lwToolbar,
+  lwToolbarDivider,
 } from "/components/libadwaita-ui.js";
 import {
   copySplitButton,
@@ -3118,89 +3120,83 @@ async function loadDemo(type = 'lattice') {
 // --- Libadwaita Lit-HTML Components ---
 
 const Toolbar = (state, dispatch) => html`
-  ${lwCard(html`
-    <div class="tabula-toolbar">
-      <div class="toolbar-left">
-        <label class="btn btn-primary btn-sm cursor-pointer inline-flex items-center gap-1.5" title="Open one or multiple PDF/Image files, or drop files anywhere">
-          ${iconFolderOpen(15)}
-          <span>Open PDF / Image</span>
-          <input
-            type="file"
-            multiple
-            accept="application/pdf,image/png,image/jpeg,image/webp,.json,application/json"
-            style="display: none;"
-            @change=${(e) => {
-              if (e.target.files && e.target.files.length > 0) {
-                handleUploadedFiles(e.target.files);
-                e.target.value = "";
-              }
-            }}
-          />
-        </label>
-        <span class="file-pill" title="${state.fileName}">${state.fileName}</span>
-
-        <div class="toolbar-divider"></div>
-
-        ${lwSegmentedControl([
-          {
-            label: "Lattice",
-            active: state.mode === "lattice",
-            onClick: () => {
-              dispatch({ type: "SET_MODE", payload: "lattice", user: true });
-              runExtraction();
-            },
+  ${lwCard(lwToolbar({
+    left: html`
+      <label class="btn btn-primary btn-sm cursor-pointer inline-flex items-center gap-1.5" title="Open one or multiple PDF/Image files, or drop files anywhere">
+        ${iconFolderOpen(15)}
+        <span>Open PDF / Image</span>
+        <input
+          type="file"
+          multiple
+          accept="application/pdf,image/png,image/jpeg,image/webp,.json,application/json"
+          style="display: none;"
+          @change=${(e) => {
+            if (e.target.files && e.target.files.length > 0) {
+              handleUploadedFiles(e.target.files);
+              e.target.value = "";
+            }
+          }}
+        />
+      </label>
+      <span class="file-pill" title="${state.fileName}">${state.fileName}</span>
+      ${lwToolbarDivider()}
+      ${lwSegmentedControl([
+        {
+          label: "Lattice",
+          active: state.mode === "lattice",
+          onClick: () => {
+            dispatch({ type: "SET_MODE", payload: "lattice", user: true });
+            runExtraction();
           },
-          {
-            label: "Stream",
-            active: state.mode === "stream",
-            onClick: () => {
-              dispatch({ type: "SET_MODE", payload: "stream", user: true });
-              runExtraction();
-            },
+        },
+        {
+          label: "Stream",
+          active: state.mode === "stream",
+          onClick: () => {
+            dispatch({ type: "SET_MODE", payload: "stream", user: true });
+            runExtraction();
           },
-        ], "176px")}
-
-        ${lwSegmentedControl([
-          {
-            label: `Page ${state.currentPage}`,
-            active: state.scope === "page",
-            onClick: () => {
-              dispatch({ type: "SET_SCOPE", payload: "page" });
-              runExtraction();
-            },
+        },
+      ], "176px")}
+      ${lwSegmentedControl([
+        {
+          label: `Page ${state.currentPage}`,
+          active: state.scope === "page",
+          onClick: () => {
+            dispatch({ type: "SET_SCOPE", payload: "page" });
+            runExtraction();
           },
-          {
-            label: `All (${state.numPages})`,
-            active: state.scope === "file",
-            onClick: () => {
-              dispatch({ type: "SET_SCOPE", payload: "file" });
-              runExtraction();
-            },
+        },
+        {
+          label: `All (${state.numPages})`,
+          active: state.scope === "file",
+          onClick: () => {
+            dispatch({ type: "SET_SCOPE", payload: "file" });
+            runExtraction();
           },
-        ], "168px")}
-      </div>
-
-      <div class="toolbar-right">
-        ${lwMenuButton(
-          "More",
-          html`
-            ${lwMenuItem("Sample Documents", () => dispatch({ type: "OPEN_MODAL", payload: "demos" }), false, iconFlaskConical(15))}
-            ${lwMenuItem("Advanced Settings", () => dispatch({ type: "OPEN_MODAL", payload: "advanced" }), false, iconSlidersHorizontal(15))}
-            ${lwMenuSeparator()}
-            ${lwMenuItem("Help & Shortcuts", () => dispatch({ type: "OPEN_MODAL", payload: "info" }), false, iconInfo(15))}
-          `,
-          { placement: "bottom-end", buttonClass: "btn btn-secondary btn-sm" }
-        )}
-        <button
-          class="btn btn-success btn-sm inline-flex items-center gap-1.5"
-          @click=${() => runExtraction()}
-        >
-          ${iconTable(15)}
-          <span>Extract Table</span>
-        </button>
-      </div>
-    </div>
-  `)}
+        },
+      ], "168px")}
+    `,
+    right: html`
+      ${lwMenuButton(
+        "More",
+        html`
+          ${lwMenuItem("Sample Documents", () => dispatch({ type: "OPEN_MODAL", payload: "demos" }), false, iconFlaskConical(15))}
+          ${lwMenuItem("Advanced Settings", () => dispatch({ type: "OPEN_MODAL", payload: "advanced" }), false, iconSlidersHorizontal(15))}
+          ${lwMenuSeparator()}
+          ${lwMenuItem("Help & Shortcuts", () => dispatch({ type: "OPEN_MODAL", payload: "info" }), false, iconInfo(15))}
+        `,
+        { placement: "bottom-end", buttonClass: "btn btn-secondary btn-sm" }
+      )}
+      <button
+        class="btn btn-success btn-sm inline-flex items-center gap-1.5"
+        @click=${() => runExtraction()}
+      >
+        ${iconTable(15)}
+        <span>Extract Table</span>
+      </button>
+    `,
+  }))}
 `;
 
 const UtilityPane = (state, dispatch) => html`

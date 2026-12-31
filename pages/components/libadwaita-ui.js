@@ -1147,6 +1147,42 @@ export const lwSpinner = (size = 'medium') => {
  * @param {string} title — header title
  * @param {import("lit-html").TemplateResult} [end] — end content (action buttons)
  */
+/**
+ * Libadwaita Toolbar Row — consistent action bar for tool pages.
+ * Left group typically holds a title/file name, badges, or controls;
+ * right group holds buttons, split buttons, and menus.
+ *
+ * @param {object} [options]
+ * @param {any} [options.left] - Left-aligned content.
+ * @param {any} [options.right] - Right-aligned actions.
+ * @param {string} [options.title] - Optional title text for the left group.
+ * @param {string} [options.subtitle] - Optional subtitle text under the title.
+ * @param {string} [options.className] - Extra classes on the toolbar wrapper.
+ */
+export const lwToolbar = ({ left = null, right = null, title = null, subtitle = null, className = "" } = {}) => html`
+  <div class="lw-toolbar ${className}">
+    <div class="lw-toolbar-group lw-toolbar-left">
+      ${title ? html`
+        <div class="lw-toolbar-heading">
+          <span class="lw-toolbar-title">${title}</span>
+          ${subtitle ? html`<span class="lw-toolbar-subtitle">${subtitle}</span>` : ""}
+        </div>
+      ` : ""}
+      ${left || ""}
+    </div>
+    ${right ? html`
+      <div class="lw-toolbar-group lw-toolbar-right">${right}</div>
+    ` : ""}
+  </div>
+`;
+
+/**
+ * Libadwaita Toolbar Divider — vertical separator for toolbar groups.
+ */
+export const lwToolbarDivider = () => html`
+  <span class="lw-toolbar-divider" aria-hidden="true"></span>
+`;
+
 export const lwHeaderBar = (start, title, end = null) => html`
   <header class="lw-header-bar">
     <div class="lw-header-bar-start">${start || nothing}</div>

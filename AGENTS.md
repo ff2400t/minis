@@ -108,6 +108,8 @@ Import and compose declarative UI elements rather than writing custom HTML table
 - `lwBanner(message, type, onClose)`: Top notification banner (`'info'`, `'success'`, `'error'`).
 - `lwBadge(text, color)`: Pill badge for counters and status tags.
 - `lwSpinner(size)`: Loading indicator.
+- `lwToolbar({ left, right, title, subtitle, className })`: Consistent action bar row with left and right action groups for tool pages.
+- `lwToolbarDivider()`: Vertical divider for toolbar groups.
 - `lwHeaderBar(title, start, end)`: Top bar with title and action buttons.
 - `lwDialog(open, title, content, actions, onClose)`: Modal dialog.
 - `lwTabs(tabs, activeId)`: Tabbed interface with panels.
