@@ -1281,42 +1281,6 @@ select:focus {
 }
 
 /* ========================================================================
-   Data Table
-   ======================================================================== */
-.data-table-container {
-  overflow-x: auto;
-  border-radius: var(--radius);
-  border: 1px solid var(--border-color);
-  background: var(--bg-card);
-}
-
-.data-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.875rem;
-}
-
-.data-table th,
-.data-table td {
-  padding: 0.75rem;
-  text-align: left;
-  border-bottom: 1px solid var(--border-color);
-}
-
-.data-table th {
-  background-color: color-mix(in srgb, currentColor 4%, transparent);
-  font-weight: 700;
-  color: var(--text-muted);
-  text-transform: uppercase;
-  font-size: 0.75rem;
-  letter-spacing: 0.05em;
-}
-
-.data-table tr:hover td {
-  background-color: color-mix(in srgb, currentColor 4%, transparent);
-}
-
-/* ========================================================================
    Simple Table & Progressive Table Components (light DOM)
    ======================================================================== */
 simple-table,
@@ -1893,31 +1857,6 @@ progressive-table .progressive-table-more {
 .lw-canvas-viewer-zoom-value:focus-visible {
   outline: 2px solid var(--adw-accent-bg);
   outline-offset: 1px;
-}
-
-/* Specialized Table Rows (from Data Extractor) */
-.data-table .file-row td {
-  background-color: var(--table-file-row-bg, var(--primary-light)) !important;
-  font-weight: bold;
-  color: var(--table-file-row-text, #1e3a8a);
-  border-top: 2px solid var(--primary);
-  font-size: 1rem;
-}
-
-.data-table .meta-cell {
-  background-color: var(--table-meta-bg, rgba(53, 132, 228, 0.05)) !important;
-  color: var(--table-meta-text, #0369a1);
-}
-
-.meta-col-header {
-  background-color: var(--primary-light) !important;
-  color: #1e40af !important;
-  border-bottom: 2px solid var(--adw-accent-bg) !important;
-}
-
-.meta-col-cell {
-  background-color: rgba(53, 132, 228, 0.05) !important;
-  color: #0369a1;
 }
 
 /* ========================================================================

@@ -6,82 +6,87 @@
     <title>Universal Data Extractor</title>
     <link rel="stylesheet" href="/libadwaita.css">
     <link rel="stylesheet" href="/vendor/nd-switch.css">
-    <!-- Load PDF.js Library -->
-    <script
-      src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"
-    >
-      // Set the workerSrc for PDF.js
-      if (typeof pdfjsLib !== "undefined") {
-        pdfjsLib.GlobalWorkerOptions.workerSrc =
-          "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js";
-      }
-    </script>
     <script type="module" src="/components/app-layout.js"></script>
     <style>
-      @import url("/libadwaita.css");
-      .data-table {
-        table-layout: auto;
-        width: 100%;
-        border-collapse: collapse;
-        font-family: var(--font-mono);
-        font-size: 0.875rem;
-      }
-      .data-table td, .data-table th {
+      .de-muted { color: var(--text-muted); }
+      .de-accent-text { color: var(--adw-accent-bg); }
+      .de-danger-text { color: color-mix(in srgb, var(--adw-destructive-bg) 78%, var(--adw-window-fg)); }
+      .de-success-text { color: color-mix(in srgb, var(--adw-success-bg) 78%, var(--adw-window-fg)); }
+      .de-warning-text { color: color-mix(in srgb, var(--adw-warning-bg) 78%, var(--adw-window-fg)); }
+      .de-panel {
         border: 1px solid var(--adw-card-border);
-        padding: 8px;
-        text-align: left;
-        word-break: break-word;
-        white-space: normal;
-        min-width: 100px;
+        border-radius: var(--radius);
+        background-color: color-mix(in srgb, currentColor 3%, transparent);
       }
-      .data-table tr:nth-child(even) {
-        background-color: rgba(0, 0, 0, 0.02);
+      .de-section-panel {
+        padding: 1rem;
+        border-top: 1px solid var(--adw-card-border);
+        background-color: color-mix(in srgb, currentColor 2%, transparent);
       }
-      .file-row td {
-        background-color: var(--primary-light) !important;
-        font-weight: bold;
-        color: #1e3a8a;
-        border-top: 2px solid var(--adw-accent-bg);
-        font-size: 1rem;
+      .de-empty {
+        padding: 1.5rem;
+        text-align: center;
+        font-size: 0.875rem;
+        color: var(--text-muted);
       }
-      .meta-col-header {
-        background-color: var(--primary-light) !important;
-        color: #1e40af !important;
-        border-bottom: 2px solid var(--adw-accent-bg) !important;
+      .de-code-label {
+        color: color-mix(in srgb, var(--adw-accent-bg) 75%, var(--adw-window-fg));
+        font-weight: 700;
       }
-      .meta-col-cell {
-        background-color: rgba(53, 132, 228, 0.05) !important;
-        color: #0369a1;
+      .de-textarea {
+        width: 100%;
+        padding: 0.75rem;
+        border: 1px solid var(--adw-card-border);
+        border-radius: var(--radius);
+        background-color: var(--adw-view-bg);
+        color: var(--adw-view-fg);
+        font-family: var(--font-mono);
+        font-size: 0.75rem;
+        line-height: 1.5;
+        resize: vertical;
       }
-      .drag-active {
-        border-color: var(--adw-accent-bg) !important;
-        background-color: var(--primary-light) !important;
-        transform: scale(1.01);
-        transition: all 0.2s ease;
+      .de-textarea:focus {
+        outline: none;
+        border-color: var(--adw-accent-bg);
+        box-shadow: 0 0 0 1px var(--adw-accent-bg);
       }
-      .modal-backdrop {
-        background-color: rgba(0, 0, 0, 0.3);
-        backdrop-filter: blur(8px);
+      .de-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
+        border-radius: var(--radius-full);
+        font-size: 0.72rem;
+        font-weight: 600;
       }
-      .regex-scroll::-webkit-scrollbar {
-        height: 6px;
+      .de-pill-success {
+        background-color: color-mix(in srgb, var(--adw-success-bg) 16%, transparent);
+        color: color-mix(in srgb, var(--adw-success-bg) 72%, var(--adw-window-fg));
       }
-      .regex-scroll::-webkit-scrollbar-thumb {
-        background-color: var(--adw-card-border);
-        border-radius: 3px;
+      .de-pill-warning {
+        background-color: color-mix(in srgb, var(--adw-warning-bg) 16%, transparent);
+        color: color-mix(in srgb, var(--adw-warning-bg) 72%, var(--adw-window-fg));
       }
-      /* Checkbox styling */
-      .meta-checkbox {
-        cursor: pointer;
-        accent-color: var(--adw-accent-bg);
-        transform: scale(1.1);
+      .de-accent-panel {
+        padding: 1rem;
+        background-color: color-mix(in srgb, var(--adw-accent-bg) 7%, transparent);
+        border-top: 1px solid var(--adw-card-border);
       }
-      .meta-key-label {
-        cursor: pointer;
-        user-select: none;
+      .de-search-input { flex: 1 1 220px; min-width: 180px; }
+      .de-parser-row { border-bottom: 1px solid var(--adw-card-border); }
+      .de-parser-row:last-child { border-bottom: none; }
+      .de-row-hover:hover { background-color: color-mix(in srgb, currentColor 4%, transparent); }
+      .de-detail-title {
+        margin: 0 0 0.5rem;
+        color: var(--adw-window-fg);
+        font-size: 1.125rem;
+        font-weight: 700;
       }
-      .meta-key-label:hover {
-        color: var(--adw-accent-bg);
+      .de-code-inline {
+        padding: 0.1rem 0.3rem;
+        border-radius: var(--radius);
+        background-color: color-mix(in srgb, currentColor 8%, transparent);
+        font-family: var(--font-mono);
+        font-size: 0.8em;
       }
     </style>
   </head>

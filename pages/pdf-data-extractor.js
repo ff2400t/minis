@@ -14,11 +14,34 @@ import "/components/drop-zone.js";
 import "/components/simple-table.js";
 import "/components/status-message.js";
 import { generalDocumentParser, loadBuiltInParsers } from "/data-extractor.js";
-import { lwBadge, lwCard, lwGroup, lwRow, lwSegmentedControl } from "/components/libadwaita-ui.js";
+import {
+  lwBadge,
+  lwCard,
+  lwDialog,
+  lwGroup,
+  lwRow,
+  lwSegmentedControl,
+  lwToolbar,
+  lwToolbarDivider,
+} from "/components/libadwaita-ui.js";
 import { copySplitButton, downloadSplitButton } from "/components/action-components.js";
+import {
+  iconBraces,
+  iconCheck,
+  iconChevronDown,
+  iconCopy,
+  iconDownload,
+  iconFileText,
+  iconLink,
+  iconRotateCcw,
+  iconSlidersHorizontal,
+  iconTable,
+  iconTrash,
+  iconTriangleAlert,
+  iconUpload,
+} from "/components/icons.js";
 import { stripExtension } from "/utils/table-utils.js";
 import {
-  copyToClipboard,
   downloadBlob,
   readStorageJson,
   writeStorageJson,
@@ -31,7 +54,6 @@ const LOCAL_STORAGE_KEY = "dataExtractorCustomParsers";
 const initialParserState = {
   customParsers: [],
   isParserFormVisible: false,
-  isParserListModalVisible: false,
   expandedParsers: {},
   isTemplatesModalVisible: false,
   templatesText: "",
@@ -59,7 +81,6 @@ const initialParserState = {
  * @typedef {{
      parsers: Array<Parser>;
      isParserFormVisible: any;
-     isParserListModalVisible: any;
      expandedParsers: { [x: string]: any; };
      isTemplatesModalVisible: any;
      customParsers: Array<Parser>;
@@ -93,12 +114,6 @@ function parserReducer(state, action) {
       return { ...state, isParserFormVisible: !state.isParserFormVisible };
     case "CLOSE_FORM":
       return { ...state, isParserFormVisible: false };
-    case "TOGGLE_LIST_MODAL":
-      return {
-        ...state,
-        isParserListModalVisible: action.payload ??
-          !state.isParserListModalVisible,
-      };
     case "TOGGLE_EXPAND_PARSER":
       return {
         ...state,
@@ -298,6 +313,165 @@ function generateConsolidatedTables(metadataList) {
   });
 }
 
+/**
+ * Build a rectangular export dataset for optimized (grouped) output.
+ * @param {Docs[]} documents
+ * @returns {any[][]}
+ */
+function buildOptimizedExportData(documents) {
+  const docs = Array.isArray(documents) ? documents : [];
+  /** @type {string[]} */
+  const tableHeaders = [];
+  /** @type {string[]} */
+  const metaKeys = [];
+  for (const doc of docs) {
+    for (const h of doc.headers || []) {
+      const key = String(h);
+      if (!tableHeaders.includes(key)) tableHeaders.push(key);
+    }
+    for (const k of Object.keys(doc.metadata || {})) {
+      if (!metaKeys.includes(k)) metaKeys.push(k);
+    }
+  }
+  const headers = ["Document Type", ...tableHeaders, ...metaKeys];
+  const rows = [];
+  for (const doc of docs) {
+    const docRows = Array.isArray(doc.rows) ? doc.rows : [];
+    if (!docRows.length) continue;
+    const docHeaders = Array.isArray(doc.headers) ? doc.headers : [];
+    for (const row of docRows) {
+      /** @type {Record<string, any>} */
+      const byHeader = {};
+      docHeaders.forEach((h, i) => {
+        byHeader[String(h)] = row?.[i] ?? "";
+      });
+      rows.push([
+        doc.docType || "",
+        ...tableHeaders.map((h) => byHeader[h] ?? ""),
+        ...metaKeys.map((k) => doc.metadata?.[k] ?? ""),
+      ]);
+    }
+  }
+  return [headers, ...rows];
+}
+
+/**
+ * Build a rectangular export dataset for detailed output.
+ * @param {Docs[]} documents
+ * @param {boolean} inlineMetadata
+ * @param {{ includeFileName?: boolean }} [options]
+ * @returns {any[][]}
+ */
+function buildDetailedExportData(documents, inlineMetadata, options = {}) {
+  const docs = Array.isArray(documents) ? documents : [];
+  const includeFileName = options.includeFileName !== false;
+  /** @type {string[]} */
+  const tableHeaders = [];
+  /** @type {string[]} */
+  const metaKeys = [];
+  for (const doc of docs) {
+    for (const h of doc.headers || []) {
+      const key = String(h);
+      if (!tableHeaders.includes(key)) tableHeaders.push(key);
+    }
+    if (inlineMetadata) {
+      for (const k of Object.keys(doc.metadata || {})) {
+        if (!metaKeys.includes(k)) metaKeys.push(k);
+      }
+    }
+  }
+  const headers = [
+    "Document Type",
+    ...(includeFileName ? ["Source File"] : []),
+    ...tableHeaders,
+    ...metaKeys,
+  ];
+  const rows = [];
+  for (const doc of docs) {
+    const docRows = Array.isArray(doc.rows) ? doc.rows : [];
+    if (!docRows.length) continue;
+    const docHeaders = Array.isArray(doc.headers) ? doc.headers : [];
+    for (const row of docRows) {
+      /** @type {Record<string, any>} */
+      const byHeader = {};
+      docHeaders.forEach((h, i) => {
+        byHeader[String(h)] = row?.[i] ?? "";
+      });
+      rows.push([
+        doc.docType || "",
+        ...(includeFileName ? [doc.fileName || ""] : []),
+        ...tableHeaders.map((h) => byHeader[h] ?? ""),
+        ...metaKeys.map((k) => doc.metadata?.[k] ?? ""),
+      ]);
+    }
+  }
+  return [headers, ...rows];
+}
+
+/**
+ * Build a flat metadata table for the non-inline detailed view.
+ * @param {Docs[]} documents
+ * @param {boolean} includeFileName
+ * @returns {any[][]}
+ */
+function buildMetadataDisplayData(documents, includeFileName = true) {
+  const docs = Array.isArray(documents) ? documents : [];
+  const headers = [
+    "Document Type",
+    ...(includeFileName ? ["Source File"] : []),
+    "Field",
+    "Value",
+  ];
+  const rows = [];
+  for (const doc of docs) {
+    const entries = Object.entries(doc.metadata || {});
+    for (const [field, value] of entries) {
+      rows.push([
+        doc.docType || "",
+        ...(includeFileName ? [doc.fileName || ""] : []),
+        field,
+        value,
+      ]);
+    }
+  }
+  return [headers, ...rows];
+}
+
+/** @type {Promise<any> | null} */
+let pdfJsLoadPromise = null;
+
+/**
+ * Lazily load PDF.js and configure its worker only when needed.
+ * @returns {Promise<any>}
+ */
+function ensurePdfJs() {
+  const win = /** @type {any} */ (window);
+  if (win.pdfjsLib) return Promise.resolve(win.pdfjsLib);
+  if (pdfJsLoadPromise) return pdfJsLoadPromise;
+
+  pdfJsLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js";
+    script.async = true;
+    script.onload = () => {
+      if (!win.pdfjsLib) {
+        pdfJsLoadPromise = null;
+        reject(new Error("PDF.js failed to initialize."));
+        return;
+      }
+      win.pdfjsLib.GlobalWorkerOptions.workerSrc =
+        "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js";
+      resolve(win.pdfjsLib);
+    };
+    script.onerror = () => {
+      pdfJsLoadPromise = null;
+      reject(new Error("Failed to load PDF.js. Check your network connection."));
+    };
+    document.head.appendChild(script);
+  });
+  return pdfJsLoadPromise;
+}
+
 class PasswordRequiredError extends Error {
   /**
    * @param {string | undefined} message
@@ -319,7 +493,7 @@ async function extractAllPdfText(file, password = "") {
       // @ts-ignore
       const typedarray = new Uint8Array(this.result);
       try {
-        // @ts-ignore
+        const pdfjsLib = await ensurePdfJs();
         const pdf = await pdfjsLib.getDocument({
           data: typedarray,
           password: password,
@@ -356,63 +530,35 @@ async function extractAllPdfText(file, password = "") {
 // --- Templates ---
 const renderConsolidatedSummary = (
   /** @type {ConsolidatedTable[]} */ consolidatedTables,
-  /** @type {(arg0: string) => any} */ copyTable,
 ) => {
   return lwGroup("Consolidated Metadata Summary", html`
-    <p class="text-xs text-muted mb-4 ml-3">
+    <p class="text-xs de-muted mb-4 ml-3">
       A combined view of metadata across all processed files, grouped by document type.
     </p>
-    ${consolidatedTables.map((tbl, i) =>
-      html`
-        <div class="mb-8">
-          <div class="flex flex-wrap justify-between items-center gap-2 mb-2 px-3">
-            <h3 class="text-sm font-bold text-blue-700 uppercase tracking-tight">${tbl.title}</h3>
-            <div class="flex items-center gap-2">
-              ${copySplitButton([tbl.headers, ...tbl.rows], {
-                label: "Copy Table",
-                defaultFormat: "tsv",
-                formats: ["tsv", "csv", "json", "plain"],
-                variant: "secondary",
-              })}
-              ${downloadSplitButton([tbl.headers, ...tbl.rows], {
-                label: "Export",
-                filename: tbl.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "consolidated-table",
-                defaultFormat: "csv",
-                formats: ["csv", "tsv", "json", "xlsx"],
-                sheetName: tbl.title,
-                variant: "secondary",
-              })}
-            </div>
-          </div>
-          <div class="overflow-x-auto adw-card">
-            <table id="${`consTable-${i}`}" class="data-table">
-              <thead>
-                <tr class="bg-black/[0.02]">
-                  ${tbl.headers.map((h) =>
-                    html`
-                      <th class="font-bold text-gray-600 text-xs">${h}</th>
-                    `
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                ${tbl.rows.map((row) =>
-                  html`
-                    <tr class="hover:bg-black/[0.01]">
-                      ${row.map((cell) =>
-                        html`
-                          <td>${cell}</td>
-                        `
-                      )}
-                    </tr>
-                  `
-                )}
-              </tbody>
-            </table>
+    ${consolidatedTables.map((tbl) => html`
+      <div class="mb-8">
+        <div class="flex flex-wrap justify-between items-center gap-2 mb-2 px-3">
+          <h3 class="text-sm font-bold de-accent-text uppercase tracking-tight">${tbl.title}</h3>
+          <div class="flex flex-wrap items-center gap-2">
+            ${copySplitButton([tbl.headers, ...tbl.rows], {
+              label: "Copy Table",
+              defaultFormat: "tsv",
+              formats: ["tsv", "csv", "json", "plain"],
+              variant: "secondary",
+            })}
+            ${downloadSplitButton([tbl.headers, ...tbl.rows], {
+              label: "Export",
+              filename: tbl.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "consolidated-table",
+              defaultFormat: "csv",
+              formats: ["csv", "tsv", "json", "xlsx"],
+              sheetName: tbl.title,
+              variant: "secondary",
+            })}
           </div>
         </div>
-      `
-    )}
+        <simple-table .data=${[tbl.headers, ...tbl.rows]}></simple-table>
+      </div>
+    `)}
   `);
 };
 
@@ -424,96 +570,56 @@ const renderDetailedTable = (
 ) => {
   if (!documents || documents.length === 0) return nothing;
 
-  const maxTableCols = Math.max.apply(
-    null,
-    documents.map((a) => (a.headers ? a.headers.length : 0)),
-  );
+  const metadataData = !inlineMetadata
+    ? buildMetadataDisplayData(documents, !excludeFileNameRow)
+    : null;
+  const hasMetadata = Boolean(metadataData && metadataData.length > 1);
+  const metadataBlock = hasMetadata
+    ? html`
+      <div class="mb-4">
+        <h4 class="text-xs font-bold de-muted uppercase tracking-wide mb-2 px-1">Extracted Metadata</h4>
+        <simple-table .data=${metadataData}></simple-table>
+      </div>
+    `
+    : nothing;
 
-  let lastDocType = "";
-  let lastHeaders = "";
+  if (excludeRepeatHeaders) {
+    const data = buildDetailedExportData(documents, inlineMetadata, {
+      includeFileName: !excludeFileNameRow,
+    });
+    return html`
+      <div class="mt-6">
+        <h3 class="de-detail-title">Detailed Extraction</h3>
+        ${metadataBlock}
+        <simple-table .data=${data}></simple-table>
+      </div>
+    `;
+  }
 
   return html`
-    <div class="mt-6">
-      <h3 class="text-lg font-bold text-gray-700 mb-2">Detailed Extraction</h3>
-      <div class="overflow-x-auto border rounded-lg">
-        <table id="outputTable" class="data-table">
-          <tbody>
-            ${documents.map((doc) => {
-              const docMetaKeys = Object.keys(doc.metadata || {});
-              const activeExtraCols = inlineMetadata ? docMetaKeys : [];
-              
-              const currentHeadersStr = JSON.stringify(doc.headers || []);
-              const shouldShowHeaders = !excludeRepeatHeaders || (doc.docType !== lastDocType || currentHeadersStr !== lastHeaders);
-              
-              lastDocType = doc.docType;
-              lastHeaders = currentHeadersStr;
-
-              // 1. Render Source Header
-              const fileRow = !excludeFileNameRow ? html`
-                <tr class="file-row">
-                  <td colspan="${maxTableCols + activeExtraCols.length}">
-                    Source: ${doc.fileName} (${doc.docType})
-                  </td>
-                </tr>
-              ` : nothing;
-
-              // 2. Render Metadata Rows (only if NOT inlining)
-              const metaRows = !inlineMetadata
-                ? Object.entries(doc.metadata || {}).map(([key, val]) =>
-                  html`
-                    <tr>
-                      <td class="font-medium text-gray-700 bg-gray-50">
-                        ${key}
-                      </td>
-                      <td>${val}</td>
-                      ${Array.from({
-                        length: Math.max(0, maxTableCols - 2),
-                      }).map(() => html`<td></td>`)}
-                    </tr>
-                  `
-                )
-                : nothing;
-
-              // 3. Render Table Header (Standard Headers + Active Metadata Keys)
-              const headers = shouldShowHeaders ? html`
-                <tr class="bg-gray-50 border-b-2 border-gray-200">
-                  ${(doc.headers || []).map((h) =>
-                    html`
-                      <th class="font-bold text-gray-800">${h}</th>
-                    `
-                  )} ${activeExtraCols.map((colName) =>
-                    html`
-                      <th class="font-bold meta-col-header text-sm">${colName}</th>
-                    `
-                  )}
-                </tr>
-              ` : nothing;
-
-              // 4. Render Table Rows (Data + Active Metadata Values)
-              const rows = (doc.rows || []).map((row) => {
-                return html`
-                  <tr class="hover:bg-gray-50 transition-colors">
-                    ${row.map((cell) =>
-                      html`
-                        <td>${cell}</td>
-                      `
-                    )} ${activeExtraCols.map((colKey) => {
-                      const val = (doc.metadata && doc.metadata[colKey]) || "";
-                      return html`
-                        <td class="meta-col-cell">${val}</td>
-                      `;
-                    })}
-                  </tr>
-                `;
-              });
-
-              return html`
-                ${fileRow} ${metaRows} ${headers} ${rows}
-              `;
-            })}
-          </tbody>
-        </table>
-      </div>
+    <div class="mt-6 space-y-4">
+      <h3 class="de-detail-title">Detailed Extraction</h3>
+      ${metadataBlock}
+      ${documents.map((doc) => {
+        const metaKeys = inlineMetadata ? Object.keys(doc.metadata || {}) : [];
+        const headers = [...(doc.headers || []), ...metaKeys];
+        const rows = (doc.rows || []).map((row) => [
+          ...(row || []),
+          ...metaKeys.map((key) => doc.metadata?.[key] ?? ""),
+        ]);
+        return html`
+          <div>
+            ${!excludeFileNameRow
+              ? html`
+                <div class="text-xs de-muted mb-1 px-1">
+                  Source: <span class="font-semibold">${doc.fileName}</span> (${doc.docType})
+                </div>
+              `
+              : nothing}
+            <simple-table .data=${[headers, ...rows]}></simple-table>
+          </div>
+        `;
+      })}
     </div>
   `;
 };
@@ -531,7 +637,6 @@ const consolidatedMetadataInitial = [];
  * @property {DocMetadata[]} consolidatedMetadata
  * @property {boolean} isResultVisible
  * @property {boolean} isTableVisible
- * @property {boolean} isRawTextVisible
  * @property {boolean} isConsolidatedVisible
  * @property {boolean} inlineMetadata
  * @property {boolean} excludeRepeatHeaders
@@ -552,7 +657,6 @@ const initialAppState = {
   consolidatedMetadata: consolidatedMetadataInitial,
   isResultVisible: false,
   isTableVisible: true,
-  isRawTextVisible: false,
   isConsolidatedVisible: true,
   inlineMetadata: true,
   excludeRepeatHeaders: true,
@@ -581,8 +685,6 @@ function appReducer(state, action) {
       return { ...state, isResultVisible: action.payload };
     case "SET_IS_TABLE_VISIBLE":
       return { ...state, isTableVisible: action.payload };
-    case "SET_IS_RAW_TEXT_VISIBLE":
-      return { ...state, isRawTextVisible: action.payload };
     case "SET_IS_CONSOLIDATED_VISIBLE":
       return { ...state, isConsolidatedVisible: action.payload };
     case "SET_INLINE_METADATA":
@@ -1077,7 +1179,6 @@ function App() {
   const {
     customParsers,
     isParserFormVisible,
-    isParserListModalVisible,
     expandedParsers,
     isTemplatesModalVisible,
     templatesText,
@@ -1122,7 +1223,6 @@ function App() {
     consolidatedMetadata,
     isResultVisible,
     isTableVisible,
-    isRawTextVisible,
     isConsolidatedVisible,
     inlineMetadata,
     excludeRepeatHeaders,
@@ -1217,82 +1317,6 @@ function App() {
     });
   };
 
-  /**
-   * @param {string} tableId
-   */
-  const copyTable = (tableId) => {
-    /** @type {HTMLTableElement} */
-    // @ts-ignore
-    const table = document.getElementById(tableId);
-    if (!table) return;
-
-    // Simple version for standard tables
-    const rows = Array.from(table.rows)
-      .map((row) =>
-        Array.from(row.cells)
-          .map((cell) => cell.innerText)
-          .join("\t")
-      )
-      .join("\n");
-
-    // try the new clipboard api before the old one
-    navigator?.clipboard
-      .writeText(rows)
-      .then(() => {
-        dispatchApp({
-          type: "SET_STATUS",
-          payload: {
-            message: "Table content copied to clipboard!",
-            type: "success",
-          },
-        });
-      })
-      .catch(() => {
-        const tempTextArea = document.createElement("textarea");
-        tempTextArea.style.position = "fixed";
-        tempTextArea.style.opacity = "0";
-        tempTextArea.value = rows;
-        document.body.appendChild(tempTextArea);
-        tempTextArea.select();
-        console.log(tempTextArea.value);
-        try {
-          document.execCommand("copy");
-          dispatchApp({
-            type: "SET_STATUS",
-            payload: {
-              message: "Table content copied to clipboard!",
-              type: "success",
-            },
-          });
-        } catch (err) {
-          dispatchApp({
-            type: "SET_STATUS",
-            payload: { message: "Manual copy required.", type: "error" },
-          });
-        } finally {
-          document.body.removeChild(tempTextArea);
-          setTimeout(
-            () =>
-              dispatchApp({
-                type: "SET_STATUS",
-                payload: { message: "", type: "" },
-              }),
-            3000,
-          );
-        }
-      })
-      .finally(() => {
-        setTimeout(
-          () =>
-            dispatchApp({
-              type: "SET_STATUS",
-              payload: { message: "", type: "" },
-            }),
-          3000,
-        );
-      });
-  };
-
   // --- File Processing Logic ---
 
   const processFiles = useCallback((/** @type {FileList} */ fileList) => {
@@ -1330,57 +1354,6 @@ function App() {
   }, [passwordModal]);
 
   const handlePasswordSkip = () => fileProcessor.current.handlePasswordSkip();
-
-  const copyOptimized = () => {
-    if (documents.length === 0) return;
-
-    // Group by docType
-    /** @type {Object.<string, Docs[]>} */
-    const groups = {};
-    documents.forEach((doc) => {
-      if (!groups[doc.docType]) groups[doc.docType] = [];
-      groups[doc.docType].push(doc);
-    });
-
-    let output = "";
-    Object.keys(groups).forEach((type) => {
-      const docs = groups[type];
-      if (docs.length === 0) return;
-
-      // Get all unique metadata keys for this group
-      const metaKeys = new Set();
-      docs.forEach((d) => Object.keys(d.metadata).forEach((k) => metaKeys.add(k)));
-      const metaKeysArr = Array.from(metaKeys);
-
-      // Get headers from first doc that has them
-      const docWithHeaders = docs.find((d) => d.headers && d.headers.length > 0);
-      const baseHeaders = docWithHeaders ? docWithHeaders.headers : [];
-      const fullHeaders = [...baseHeaders, ...metaKeysArr];
-
-      output += fullHeaders.join("\t") + "\n";
-
-      docs.forEach((d) => {
-        if (!d.rows) return;
-        d.rows.forEach((row) => {
-          const metaValues = metaKeysArr.map((k) => d.metadata[k] || "");
-          const fullRow = [...row, ...metaValues];
-          output += fullRow.join("\t") + "\n";
-        });
-      });
-      output += "\n"; // Space between types
-    });
-
-    navigator.clipboard.writeText(output.trim()).then(() => {
-      dispatchApp({
-        type: "SET_STATUS",
-        payload: { message: "Optimized data copied to clipboard!", type: "success" },
-      });
-      setTimeout(
-        () => dispatchApp({ type: "SET_STATUS", payload: { message: "", type: "" } }),
-        3000,
-      );
-    });
-  };
 
   /**
    * Re-runs extraction over already-loaded documents' rawText without re-reading PDFs.
@@ -1515,26 +1488,6 @@ function App() {
     }
   };
 
-  /** @param {Docs} doc */
-  const copyFileText = (doc) => {
-    copyToClipboard(doc.rawText || "").then(() => {
-      dispatchApp({
-        type: "SET_STATUS",
-        payload: { message: `Copied text from "${doc.fileName}"!`, type: "success" },
-      });
-      setTimeout(
-        () => dispatchApp({ type: "SET_STATUS", payload: { message: "", type: "" } }),
-        2500,
-      );
-    });
-  };
-
-  /** @param {Docs} doc */
-  const downloadFileText = (doc) => {
-    const baseName = stripExtension(doc.fileName);
-    downloadBlob(doc.rawText || "", `${baseName}.txt`, "text/plain;charset=utf-8");
-  };
-
   const matchedCount = documents.filter((d) => d.status === "success").length;
   const unmatchedCount = documents.filter((d) => d.status !== "success").length;
 
@@ -1545,17 +1498,32 @@ function App() {
         <div class="flex flex-wrap items-center justify-between gap-3">
           ${lwSegmentedControl([
             {
-              label: "📊 Data & Tables",
+              label: html`
+                <span class="inline-flex items-center gap-1.5">
+                  ${iconTable(14)}
+                  <span>Data &amp; Tables</span>
+                </span>
+              `,
               active: activeTab === "home",
               onClick: () => dispatchApp({ type: "SET_ACTIVE_TAB", payload: "home" }),
             },
             {
-              label: `🛠️ Extractors (${allParsers.length})`,
+              label: html`
+                <span class="inline-flex items-center gap-1.5">
+                  ${iconSlidersHorizontal(14)}
+                  <span>Extractors (${allParsers.length})</span>
+                </span>
+              `,
               active: activeTab === "extractors",
               onClick: () => dispatchApp({ type: "SET_ACTIVE_TAB", payload: "extractors" }),
             },
             {
-              label: `📄 Extracted Text (${documents.length})`,
+              label: html`
+                <span class="inline-flex items-center gap-1.5">
+                  ${iconFileText(14)}
+                  <span>Extracted Text (${documents.length})</span>
+                </span>
+              `,
               active: activeTab === "texts",
               onClick: () => dispatchApp({ type: "SET_ACTIVE_TAB", payload: "texts" }),
             },
@@ -1571,7 +1539,6 @@ function App() {
             oneShotGlobal,
             dispatchParser,
             allParsers,
-            documents.length > 0 ? () => reparseLoadedDocuments() : null,
           )}
 
           ${lwGroup("Input", lwCard(html`
@@ -1586,29 +1553,29 @@ function App() {
             <div class="flex flex-wrap items-center justify-between gap-2 px-1">
               <div class="flex items-center gap-2 text-xs">
                 <button
-                  class="btn btn-flat btn-sm text-green-700"
+                  class="btn btn-flat btn-sm de-success-text"
                   @click=${() => {
                     dispatchApp({ type: "SET_TEXT_FILTER", payload: "matched" });
                     dispatchApp({ type: "SET_ACTIVE_TAB", payload: "texts" });
                   }}
                 >
-                  ✓ ${matchedCount} Matched
+                  ${iconCheck(14)}<span>${matchedCount} Matched</span>
                 </button>
                 <button
-                  class="btn btn-flat btn-sm ${unmatchedCount > 0 ? "text-amber-700" : "text-slate-500"}"
+                  class="btn btn-flat btn-sm ${unmatchedCount > 0 ? "de-warning-text" : "de-muted"}"
                   @click=${() => {
                     dispatchApp({ type: "SET_TEXT_FILTER", payload: "unmatched" });
                     dispatchApp({ type: "SET_ACTIVE_TAB", payload: "texts" });
                   }}
                 >
-                  ⚠ ${unmatchedCount} Unmatched
+                  ${iconTriangleAlert(14)}<span>${unmatchedCount} Unmatched</span>
                 </button>
               </div>
               <button
                 class="btn btn-secondary btn-sm"
                 @click=${() => reparseLoadedDocuments()}
               >
-                ↻ Re-run Extractors
+                ${iconRotateCcw(14)}<span>Re-run Extractors</span>
               </button>
             </div>
           `)}
@@ -1618,18 +1585,12 @@ function App() {
             () =>
               renderResults(
                 isTableVisible,
-                dispatchApp,
                 isConsolidatedVisible,
                 consolidatedTables,
-                copyTable,
-                isResultVisible,
                 documents,
                 inlineMetadata,
-                isRawTextVisible,
-                selectedParser,
                 excludeRepeatHeaders,
                 excludeFileNameRow,
-                copyOptimized,
               ),
           )}
         `)}
@@ -1660,8 +1621,6 @@ function App() {
             textSearch,
             expandedTextFiles,
             dispatchApp,
-            copyFileText,
-            downloadFileText,
             () => dispatchApp({ type: "SET_ACTIVE_TAB", payload: "home" }),
           )
         )}
@@ -1689,7 +1648,7 @@ function App() {
             />
           `)}
 
-          ${lwRow("Hide File Name Row", undefined, html`
+          ${lwRow("Hide Source File", undefined, html`
             <input
               id="excludeFileNameRow"
               class="nd-switch"
@@ -1746,11 +1705,6 @@ function App() {
         isTemplatesModalVisible,
         () => renderTemplatesModal(dispatchParser, dispatchApp, templatesText),
       )}
-      ${when(
-        isParserListModalVisible,
-        () =>
-          renderParserListModal(expandedParsers, dispatchParser, customParsers, builtInParsers),
-      )}
     </app-layout>
   `;
 }
@@ -1785,10 +1739,9 @@ function renderControls(
   oneShotGlobal,
   dispatchParser,
   allParsers,
-  onRerun = null,
 ) {
   const isOneShot = selectedParser === "one-shot";
-  
+
   return lwGroup("Extraction Mode", lwCard(html`
     ${lwRow(
       "One-shot Regex Mode",
@@ -1832,13 +1785,14 @@ function renderControls(
     `)}
 
     ${when(isOneShot, () => html`
-      <div class="p-4 bg-blue-50 border-t border-[var(--adw-card-border)]">
-        <label class="block text-sm font-bold text-blue-800 mb-2 flex items-center gap-2">
-          <span>⚡ One-shot Regex (Global Table Match)</span>
+      <div class="de-accent-panel">
+        <label class="block text-sm font-bold de-accent-text mb-2 flex items-center gap-2">
+          ${iconSlidersHorizontal(15)}
+          <span>One-shot Regex (Global Table Match)</span>
         </label>
         <input
           type="text"
-          class="w-full border-2 border-blue-300 rounded-lg p-3 bg-white focus:ring-2 focus:ring-blue-500 focus:border-blue-500 font-mono text-sm shadow-sm"
+          class="w-full font-mono text-sm"
           placeholder="(?<Date>\\d{2}/\\d{2}/\\d{4})\\s+(?<Amt>[\\d,]+\\.\\d{2})"
           .value="${oneShotRegex}"
           @input="${(/** @type {Event} */ e) =>
@@ -1849,14 +1803,14 @@ function renderControls(
             })}"
         />
         <div class="flex flex-wrap items-center justify-between gap-3 mt-2">
-          <p class="text-xs text-blue-700">
+          <p class="text-xs de-muted">
             Use <strong>(?&lt;Name&gt;...)</strong> groups to define columns. ${oneShotGlobal ? "Extracts multiple matches." : "Extracts first match."}
           </p>
           <div class="flex items-center gap-3">
-            <label class="flex items-center gap-1.5 text-xs font-semibold text-blue-800 cursor-pointer select-none">
+            <label class="flex items-center gap-1.5 text-xs font-semibold de-accent-text cursor-pointer select-none">
               <input
                 type="checkbox"
-                class="rounded border-blue-300 text-blue-600 focus:ring-blue-500"
+                class="nd-switch"
                 .checked=${oneShotGlobal}
                 @change=${(/** @type {Event} */ e) =>
                   dispatchParser({
@@ -1869,7 +1823,7 @@ function renderControls(
             </label>
             <button
               @click="${() => dispatchParser({ type: "SET_ONE_SHOT_REGEX", payload: "" })}"
-              class="text-xs text-blue-600 hover:text-blue-800 font-semibold"
+              class="btn btn-flat btn-sm"
             >
               Clear
             </button>
@@ -1882,50 +1836,69 @@ function renderControls(
 
 /**
  * @param {boolean} isTableVisible
- * @param {{ (action: { type: string; payload: any; }): void; (arg0: { type: string; payload: boolean; }): any; }} dispatchApp
  * @param {boolean} isConsolidatedVisible
- * @param {string | any[]} consolidatedTables
- * @param {{ (tableId: string): void; (arg0: string): any; }} copyTable
- * @param {boolean} isResultVisible
- * @param {any[]} documents
+ * @param {ConsolidatedTable[]} consolidatedTables
+ * @param {Docs[]} documents
  * @param {boolean} inlineMetadata
- * @param {boolean} isRawTextVisible
- * @param {string} selectedParser
  * @param {boolean | undefined} excludeRepeatHeaders
  * @param {boolean | undefined} excludeFileNameRow
- * @param {any} copyOptimized
  */
 function renderResults(
   isTableVisible,
-  dispatchApp,
   isConsolidatedVisible,
   consolidatedTables,
-  copyTable,
-  isResultVisible,
   documents,
   inlineMetadata,
-  isRawTextVisible,
-  selectedParser,
   excludeRepeatHeaders,
   excludeFileNameRow,
-  copyOptimized,
 ) {
+  const detailedData = buildDetailedExportData(documents, inlineMetadata, {
+    includeFileName: !excludeFileNameRow,
+  });
+  const optimizedData = buildOptimizedExportData(documents);
+  const hasRows = Array.isArray(documents) &&
+    documents.some((doc) => (doc.rows || []).length > 0);
+
   return html`
     ${lwGroup("Results", html`
-      <div class="flex gap-3 justify-end mb-6">
-        <button
-          @click="${copyOptimized}"
-          class="btn btn-primary"
-          title="Copy all documents grouped by type with metadata inlined in each row"
-        >
-          Copy Optimized
-        </button>
-        <button
-          @click="${() => copyTable("outputTable")}"
-          class="btn btn-secondary"
-        >
-          Copy Details
-        </button>
+      <div class="mb-6">
+        ${lwCard(lwToolbar({
+          title: "Extraction Output",
+          subtitle: "Copy or export detailed and optimized datasets.",
+          right: html`
+            ${copySplitButton(detailedData, {
+              label: "Copy Details",
+              defaultFormat: "tsv",
+              formats: ["tsv", "csv", "json", "plain"],
+              variant: "secondary",
+              disabled: !hasRows,
+            })}
+            ${downloadSplitButton(detailedData, {
+              label: "Export Details",
+              filename: "extracted-details",
+              defaultFormat: "csv",
+              formats: ["csv", "tsv", "json", "xlsx"],
+              variant: "secondary",
+              disabled: !hasRows,
+            })}
+            ${lwToolbarDivider()}
+            ${copySplitButton(optimizedData, {
+              label: "Copy Optimized",
+              defaultFormat: "tsv",
+              formats: ["tsv", "csv", "json", "plain"],
+              variant: "primary",
+              disabled: !hasRows,
+            })}
+            ${downloadSplitButton(optimizedData, {
+              label: "Export Optimized",
+              filename: "extracted-optimized",
+              defaultFormat: "csv",
+              formats: ["csv", "tsv", "json", "xlsx"],
+              variant: "primary",
+              disabled: !hasRows,
+            })}
+          `,
+        }))}
       </div>
 
       <!-- Detailed Table -->
@@ -1937,7 +1910,7 @@ function renderResults(
           excludeFileNameRow,
         ), () =>
         html`
-          <div class="p-8 text-center text-gray-500 border rounded-lg bg-white mt-6">
+          <div class="de-empty de-panel mt-6">
             Details are hidden.
           </div>
         `)}
@@ -1945,8 +1918,7 @@ function renderResults(
       <!-- Consolidated Summary -->
       ${when(
         isConsolidatedVisible && consolidatedTables.length > 0,
-        // @ts-ignore
-        () => renderConsolidatedSummary(consolidatedTables, copyTable),
+        () => renderConsolidatedSummary(consolidatedTables),
       )}
     `)}
   `;
@@ -2017,13 +1989,43 @@ function renderExtractorsTab(
     .map((p, idx) => ({ parser: p, idx }))
     .filter(({ parser }) => matchesSearch(parser));
 
+  const renderRegexDetails = (
+    /** @type {string} */ metadata,
+    /** @type {string} */ table,
+    /** @type {string | undefined} */ metadataFlags,
+    /** @type {string | undefined} */ tableFlags,
+  ) => html`
+    <div class="p-3 de-panel text-xs font-mono space-y-2 overflow-x-auto">
+      <div>
+        <strong class="de-code-label">Metadata Regex</strong>
+        ${metadataFlags
+          ? html`<span class="de-muted"> (flags: <code class="de-code-inline">${metadataFlags}</code>)</span>`
+          : nothing}:
+        <div class="mt-0.5 break-all">${metadata || "N/A"}</div>
+      </div>
+      <div>
+        <strong class="de-code-label">Table Regex</strong>
+        ${tableFlags
+          ? html`<span class="de-muted"> (flags: <code class="de-code-inline">${tableFlags}</code>)</span>`
+          : nothing}:
+        <div class="mt-0.5 break-all">${table || "N/A"}</div>
+      </div>
+    </div>
+  `;
+
+  const renderChevron = (/** @type {boolean} */ isExpanded) => html`
+    <span class="inline-flex items-center de-muted transition-transform ${isExpanded ? "rotate-180" : ""}">
+      ${iconChevronDown(14)}
+    </span>
+  `;
+
   return html`
     <div class="space-y-6">
-      ${lwGroup("Search & Actions", lwCard(html`
-        <div class="p-3 flex flex-wrap items-center gap-2">
+      ${lwGroup("Search & Actions", lwCard(lwToolbar({
+        left: html`
           <input
             type="text"
-            class="flex-1 min-w-[200px] border rounded-lg px-3 py-1.5 text-sm"
+            class="de-search-input"
             placeholder="Filter extractors by name or match keyword..."
             .value=${extractorSearch}
             @input=${(/** @type {Event} */ e) =>
@@ -2033,15 +2035,17 @@ function renderExtractorsTab(
                 payload: e.target.value,
               })}
           />
+        `,
+        right: html`
           <button
             class="btn btn-secondary btn-sm"
             @click=${exportCustomParsersJson}
             ?disabled=${customParsers.length === 0}
           >
-            Export JSON
+            ${iconDownload(14)}<span>Export JSON</span>
           </button>
           <label class="btn btn-secondary btn-sm cursor-pointer">
-            <span>Import JSON</span>
+            ${iconUpload(14)}<span>Import JSON</span>
             <input
               type="file"
               accept="application/json,.json"
@@ -2057,11 +2061,11 @@ function renderExtractorsTab(
           </label>
           ${when(documents.length > 0, () => html`
             <button class="btn btn-primary btn-sm" @click=${onRerun}>
-              ↻ Re-run on Loaded Files
+              ${iconRotateCcw(14)}<span>Re-run on Loaded Files</span>
             </button>
           `)}
-        </div>
-      `))}
+        `,
+      })))}
 
       ${renderParserForm(
         customParsers,
@@ -2075,7 +2079,7 @@ function renderExtractorsTab(
       ${lwGroup(`Custom Extractors (${filteredCustom.length})`, lwCard(
         filteredCustom.length === 0
           ? html`
-              <div class="p-6 text-center text-sm text-gray-500">
+              <div class="de-empty">
                 ${customParsers.length === 0
                   ? "No custom extractors yet. Use Custom Rules above or clone a built-in extractor below."
                   : "No custom extractors match your filter."}
@@ -2086,10 +2090,11 @@ function renderExtractorsTab(
                 const id = `custom-${idx}`;
                 const isExpanded = !!expandedParsers[id];
                 const matchCount = countParserMatches(parser, documents);
+                const pAny = /** @type {any} */ (parser);
                 return html`
-                  <div class="border-b last:border-b-0 border-[var(--adw-card-border)]">
+                  <div class="de-parser-row">
                     <div
-                      class="adw-row cursor-pointer hover:bg-black/[0.02]"
+                      class="adw-row cursor-pointer de-row-hover"
                       @click=${() =>
                         dispatchParser({ type: "TOGGLE_EXPAND_PARSER", payload: id })}
                     >
@@ -2104,36 +2109,25 @@ function renderExtractorsTab(
                           lwBadge(`${matchCount}/${documents.length}`)
                         )}
                         <button
-                          class="btn btn-flat btn-sm text-red-600"
+                          class="btn btn-flat btn-sm de-danger-text"
                           @click=${(/** @type {Event} */ e) => {
                             e.stopPropagation();
                             removeCustomParser(idx);
                           }}
                         >
-                          Remove
+                          ${iconTrash(14)}<span>Remove</span>
                         </button>
-                        <span class="text-xs text-muted">${isExpanded ? "▲" : "▼"}</span>
+                        ${renderChevron(isExpanded)}
                       </div>
                     </div>
-                    ${when(isExpanded, () => {
-                      const pAny = /** @type {any} */ (parser);
-                      const mFlags = pAny.metadataFlags || "s";
-                      const tFlags = pAny.tableFlags || "g";
-                      return html`
-                        <div class="p-3 border-t bg-black/[0.02] text-xs font-mono space-y-2 overflow-x-auto">
-                          <div>
-                            <strong class="text-purple-700">Metadata Regex</strong>
-                            <span class="text-gray-500"> (flags: <code>${mFlags}</code>)</span>:
-                            <div class="mt-0.5 text-gray-700 break-all">${parser.metadata || "N/A"}</div>
-                          </div>
-                          <div>
-                            <strong class="text-teal-700">Table Regex</strong>
-                            <span class="text-gray-500"> (flags: <code>${tFlags}</code>)</span>:
-                            <div class="mt-0.5 text-gray-700 break-all">${parser.table || "N/A"}</div>
-                          </div>
-                        </div>
-                      `;
-                    })}
+                    ${when(isExpanded, () =>
+                      renderRegexDetails(
+                        parser.metadata ? String(parser.metadata) : "",
+                        parser.table ? String(parser.table) : "",
+                        pAny.metadataFlags || "s",
+                        pAny.tableFlags || "g",
+                      )
+                    )}
                   </div>
                 `;
               })}
@@ -2143,7 +2137,7 @@ function renderExtractorsTab(
       ${lwGroup(`Built-in Extractors (${filteredBuiltIn.length})`, lwCard(
         filteredBuiltIn.length === 0
           ? html`
-              <div class="p-6 text-center text-sm text-gray-500">
+              <div class="de-empty">
                 No built-in extractors match your filter.
               </div>
             `
@@ -2153,9 +2147,9 @@ function renderExtractorsTab(
                 const isExpanded = !!expandedParsers[id];
                 const matchCount = countParserMatches(parser, documents);
                 return html`
-                  <div class="border-b last:border-b-0 border-[var(--adw-card-border)]">
+                  <div class="de-parser-row">
                     <div
-                      class="adw-row cursor-pointer hover:bg-black/[0.02]"
+                      class="adw-row cursor-pointer de-row-hover"
                       @click=${() =>
                         dispatchParser({ type: "TOGGLE_EXPAND_PARSER", payload: id })}
                     >
@@ -2177,27 +2171,19 @@ function renderExtractorsTab(
                             cloneBuiltInParser(parser);
                           }}
                         >
-                          Clone
+                          ${iconCopy(14)}<span>Clone</span>
                         </button>
-                        <span class="text-xs text-muted">${isExpanded ? "▲" : "▼"}</span>
+                        ${renderChevron(isExpanded)}
                       </div>
                     </div>
-                    ${when(isExpanded, () => html`
-                      <div class="p-3 border-t bg-black/[0.02] text-xs font-mono space-y-2 overflow-x-auto">
-                        <div>
-                          <strong class="text-purple-700">Metadata Regex:</strong>
-                          <div class="mt-0.5 text-gray-700 break-all">
-                            ${parser.metadata ? parser.metadata.toString() : "N/A"}
-                          </div>
-                        </div>
-                        <div>
-                          <strong class="text-teal-700">Table Regex:</strong>
-                          <div class="mt-0.5 text-gray-700 break-all">
-                            ${parser.table ? parser.table.toString() : "N/A"}
-                          </div>
-                        </div>
-                      </div>
-                    `)}
+                    ${when(isExpanded, () =>
+                      renderRegexDetails(
+                        parser.metadata ? parser.metadata.toString() : "",
+                        parser.table ? parser.table.toString() : "",
+                        undefined,
+                        undefined,
+                      )
+                    )}
                   </div>
                 `;
               })}
@@ -2208,14 +2194,12 @@ function renderExtractorsTab(
 }
 
 /**
- * Tab 3: Extracted Text Files (Filterable + Accordion with 3-line resizable textarea)
+ * Tab 3: Extracted Text Files (Filterable + Accordion with resizable textarea)
  * @param {Docs[]} documents
  * @param {'all' | 'matched' | 'unmatched'} textFilter
  * @param {string} textSearch
  * @param {Record<string, boolean>} expandedTextFiles
  * @param {(action: { type: string; payload?: any }) => void} dispatchApp
- * @param {(doc: Docs) => void} copyFileText
- * @param {(doc: Docs) => void} downloadFileText
  * @param {() => void} goToHome
  */
 function renderExtractedTextsTab(
@@ -2224,14 +2208,12 @@ function renderExtractedTextsTab(
   textSearch,
   expandedTextFiles,
   dispatchApp,
-  copyFileText,
-  downloadFileText,
   goToHome,
 ) {
   if (!documents || documents.length === 0) {
     return lwGroup("Extracted Text Files", lwCard(html`
-      <div class="p-8 text-center space-y-3">
-        <p class="text-sm text-gray-500">
+      <div class="de-empty space-y-3">
+        <p class="text-sm de-muted">
           No PDFs have been processed yet. Upload files on the Data &amp; Tables tab first.
         </p>
         <button class="btn btn-primary btn-sm" @click=${goToHome}>
@@ -2260,29 +2242,28 @@ function renderExtractedTextsTab(
 
   return html`
     <div class="space-y-4">
-      ${lwGroup("Filter Extracted Files", lwCard(html`
-        <div class="p-3 flex flex-wrap items-center justify-between gap-3">
-          ${lwSegmentedControl([
-            {
-              label: `All (${documents.length})`,
-              active: textFilter === "all",
-              onClick: () => dispatchApp({ type: "SET_TEXT_FILTER", payload: "all" }),
-            },
-            {
-              label: `Matched (${matchedCount})`,
-              active: textFilter === "matched",
-              onClick: () => dispatchApp({ type: "SET_TEXT_FILTER", payload: "matched" }),
-            },
-            {
-              label: `Unmatched (${unmatchedCount})`,
-              active: textFilter === "unmatched",
-              onClick: () => dispatchApp({ type: "SET_TEXT_FILTER", payload: "unmatched" }),
-            },
-          ], "330px")}
-
+      ${lwGroup("Filter Extracted Files", lwCard(lwToolbar({
+        left: lwSegmentedControl([
+          {
+            label: `All (${documents.length})`,
+            active: textFilter === "all",
+            onClick: () => dispatchApp({ type: "SET_TEXT_FILTER", payload: "all" }),
+          },
+          {
+            label: `Matched (${matchedCount})`,
+            active: textFilter === "matched",
+            onClick: () => dispatchApp({ type: "SET_TEXT_FILTER", payload: "matched" }),
+          },
+          {
+            label: `Unmatched (${unmatchedCount})`,
+            active: textFilter === "unmatched",
+            onClick: () => dispatchApp({ type: "SET_TEXT_FILTER", payload: "unmatched" }),
+          },
+        ], "330px"),
+        right: html`
           <input
             type="text"
-            class="flex-1 min-w-[180px] border rounded-lg px-3 py-1.5 text-sm"
+            class="de-search-input"
             placeholder="Search filename or text..."
             .value=${textSearch}
             @input=${(/** @type {Event} */ e) =>
@@ -2292,13 +2273,13 @@ function renderExtractedTextsTab(
                 payload: e.target.value,
               })}
           />
-        </div>
-      `))}
+        `,
+      })))}
 
       ${lwGroup(`Files (${filteredDocs.length})`, lwCard(
         filteredDocs.length === 0
           ? html`
-              <div class="p-6 text-center text-sm text-gray-500">
+              <div class="de-empty">
                 No files match the current filter.
               </div>
             `
@@ -2306,10 +2287,15 @@ function renderExtractedTextsTab(
               ${filteredDocs.map(({ doc, key }) => {
                 const isExpanded = !!expandedTextFiles[key];
                 const isMatched = doc.status === "success";
+                const statusLabel = isMatched
+                  ? "Matched"
+                  : doc.status === "skipped"
+                    ? "Skipped"
+                    : "Unmatched";
                 return html`
-                  <div class="border-b last:border-b-0 border-[var(--adw-card-border)]">
+                  <div class="de-parser-row">
                     <div
-                      class="adw-row cursor-pointer hover:bg-black/[0.02]"
+                      class="adw-row cursor-pointer de-row-hover"
                       @click=${() =>
                         dispatchApp({ type: "TOGGLE_TEXT_ACCORDION", payload: key })}
                     >
@@ -2324,12 +2310,8 @@ function renderExtractedTextsTab(
                         </div>
                       </div>
                       <div class="flex items-center gap-1.5 flex-wrap justify-end">
-                        <span
-                          class="px-2 py-0.5 text-xs font-semibold rounded-full ${isMatched
-                            ? "bg-green-100 text-green-800"
-                            : "bg-amber-100 text-amber-800"}"
-                        >
-                          ${isMatched ? "Matched" : "Unmatched"}
+                        <span class="de-pill ${isMatched ? "de-pill-success" : "de-pill-warning"}">
+                          ${statusLabel}
                         </span>
                         <div class="flex items-center gap-1.5" @click=${(/** @type {Event} */ e) => e.stopPropagation()}>
                           ${copySplitButton(doc.rawText || "", {
@@ -2351,21 +2333,24 @@ function renderExtractedTextsTab(
                             doc.rawText || "",
                           )}"
                           target="_blank"
-                          class="btn btn-flat btn-sm text-purple-600"
+                          rel="noopener noreferrer"
+                          class="btn btn-flat btn-sm"
                           @click=${(/** @type {Event} */ e) => e.stopPropagation()}
                         >
-                          Regex101
+                          ${iconLink(12)}<span>Regex101</span>
                         </a>
-                        <span class="text-xs text-muted pl-1">${isExpanded ? "▲" : "▼"}</span>
+                        <span class="inline-flex items-center de-muted transition-transform ${isExpanded ? "rotate-180" : ""}">
+                          ${iconChevronDown(14)}
+                        </span>
                       </div>
                     </div>
 
                     ${when(isExpanded, () => html`
-                      <div class="p-3 border-t bg-black/[0.02]">
+                      <div class="p-3 de-panel">
                         <textarea
                           readonly
                           rows="3"
-                          class="w-full font-mono text-xs p-2.5 rounded border bg-white resize-y"
+                          class="de-textarea"
                           style="white-space: pre-wrap; min-height: 4.5rem;"
                           .value=${doc.rawText || ""}
                         ></textarea>
@@ -2376,157 +2361,6 @@ function renderExtractedTextsTab(
               })}
             `,
       ))}
-    </div>
-  `;
-}
-
-/**
- * @param {{ [x: string]: any; }} expandedParsers
- * @param {{ (e: { type: string; payload: any }): void}} dispatchParser
- * @param {Parser[]} customParsers
- * @param {Parser[]} builtInParsers
- */
-function renderParserListModal(expandedParsers, dispatchParser, customParsers, builtInParsers) {
-  const builtInParsersHtml = builtInParsers.map((parser, idx) => {
-    const id = `builtin-${idx}`;
-    const name = parser.name;
-    const matches = parser.matches;
-    const metaRegex = parser.metadata;
-    const table = parser.table;
-    const isExpanded = expandedParsers[id];
-
-    return html`
-      <li class="border rounded-lg p-3 bg-gray-50">
-        <div class="flex justify-between items-center">
-          <div>
-            <span class="font-bold text-gray-800 block">${name}</span>
-            <span class="text-xs text-gray-500">Matches: ${matches.join(
-              ", ",
-            )}</span>
-          </div>
-          <button
-            @click="${() =>
-              dispatchParser({ type: "TOGGLE_EXPAND_PARSER", payload: id })}"
-            class="text-blue-600 hover:text-blue-800 text-xs font-semibold px-2 py-1 border border-blue-200 rounded hover:bg-blue-50 transition"
-          >
-            ${isExpanded ? "Hide Regex" : "Show Regex"}
-          </button>
-        </div>
-        ${isExpanded
-          ? html`
-            <div
-              class="mt-3 text-xs font-mono bg-white p-2 rounded border border-gray-200 regex-scroll overflow-x-auto"
-            >
-              <div class="mb-2">
-                <strong class="text-purple-700">Metadata Regex:</strong><br />
-                <span class="text-gray-700">${metaRegex
-                  ? metaRegex.toString()
-                  : "N/A"}</span>
-              </div>
-              <div>
-                <strong class="text-teal-700">Table Regex:</strong><br />
-                <span class="text-gray-700">${table
-                  ? table.toString()
-                  : "N/A"}</span>
-              </div>
-            </div>
-          `
-          : nothing}
-      </li>
-    `;
-  });
-
-  const customParsersHtml = when(customParsers.length > 0, () =>
-    html`
-      <h4 class="text-sm font-bold text-gray-500 uppercase tracking-wide mb-2 mt-6">
-        Custom Parsers
-      </h4>
-      <ul class="space-y-2">
-        ${customParsers.map((parser, idx) => {
-          const id = `custom-${idx}`;
-          const isExpanded = expandedParsers[id];
-
-          return html`
-            <li class="border rounded-lg p-3 bg-indigo-50 border-indigo-100">
-              <div class="flex justify-between items-center">
-                <div>
-                  <span class="font-bold text-indigo-900 block">${parser
-                    .name}</span>
-                  <span class="text-xs text-indigo-600">Matches: ${parser
-                    .matches.join(", ")}</span>
-                </div>
-                <button
-                  @click="${() =>
-                    dispatchParser({
-                      type: "TOGGLE_EXPAND_PARSER",
-                      payload: id,
-                    })}"
-                  class="text-indigo-600 hover:text-indigo-800 text-xs font-semibold px-2 py-1 border border-indigo-200 rounded hover:bg-indigo-100 transition"
-                >
-                  ${isExpanded ? "Hide Regex" : "Show Regex"}
-                </button>
-              </div>
-              ${isExpanded
-                ? html`
-                  <div
-                    class="mt-3 text-xs font-mono bg-white p-2 rounded border border-gray-200 regex-scroll overflow-x-auto"
-                  >
-                    <div class="mb-2">
-                      <strong class="text-purple-700">Metadata Regex:</strong><br />
-                      <span class="text-gray-700">${parser.metadata ||
-                        "N/A"}</span>
-                    </div>
-                    <div>
-                      <strong class="text-teal-700">Table Regex:</strong><br />
-                      <span class="text-gray-700">${parser.table ||
-                        "N/A"}</span>
-                    </div>
-                  </div>
-                `
-                : nothing}
-            </li>
-          `;
-        })}
-      </ul>
-    `);
-
-  return html`
-    <div class="fixed inset-0 z-50 flex items-center justify-center modal-backdrop">
-      <div
-        class="bg-white rounded-lg shadow-xl p-6 w-full max-w-3xl mx-4 flex flex-col max-h-[90vh]"
-      >
-        <div class="flex justify-between items-center mb-4">
-          <h3 class="text-xl font-bold text-gray-800">Available Parsers</h3>
-          <button
-            @click="${() =>
-              dispatchParser({ type: "TOGGLE_LIST_MODAL", payload: false })}"
-            class="text-gray-500 hover:text-gray-700"
-          >
-            ✕
-          </button>
-        </div>
-
-        <div class="flex-grow overflow-y-auto pr-2">
-          <h4 class="text-sm font-bold text-gray-500 uppercase tracking-wide mb-2">
-            Built-in Parsers
-          </h4>
-          <ul class="space-y-2 mb-6">
-            ${builtInParsersHtml}
-          </ul>
-
-          ${customParsersHtml}
-        </div>
-
-        <div class="mt-4 pt-4 border-t flex justify-end">
-          <button
-            @click="${() =>
-              dispatchParser({ type: "TOGGLE_LIST_MODAL", payload: false })}"
-            class="px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 font-medium text-sm transition"
-          >
-            Close
-          </button>
-        </div>
-      </div>
     </div>
   `;
 }
@@ -2550,11 +2384,11 @@ function renderParserForm(
   if (selectedParser === "one-shot") {
     return nothing;
   }
-  
+
   const customParsersHtml = when(customParsers.length > 0, () =>
     html`
       <div class="mb-4 space-y-1">
-        <div class="text-xs font-bold text-muted mb-2 uppercase tracking-wider">Active Custom Parsers</div>
+        <div class="text-xs font-bold de-muted mb-2 uppercase tracking-wider">Active Custom Parsers</div>
         ${customParsers.map((p, i) =>
           lwCard(html`
             <div class="adw-row">
@@ -2564,9 +2398,9 @@ function renderParserForm(
               </div>
               <button
                 @click="${() => removeCustomParser(i)}"
-                class="btn btn-flat text-red-600"
+                class="btn btn-flat btn-sm de-danger-text"
               >
-                Remove
+                ${iconTrash(14)}<span>Remove</span>
               </button>
             </div>
           `)
@@ -2581,9 +2415,9 @@ function renderParserForm(
                 payload: true,
               });
             }}"
-            class="btn btn-flat w-full"
+            class="btn btn-secondary w-full"
           >
-            Edit / Export All (JSON)
+            ${iconBraces(14)}<span>Edit / Export All (JSON)</span>
           </button>
         </div>
       </div>
@@ -2615,32 +2449,40 @@ function renderParserForm(
   };
 
   return lwGroup("Custom Rules (JSON)", lwCard(html`
-    <div 
-      class="adw-row cursor-pointer hover:bg-black/5 transition"
+    <div
+      class="adw-row cursor-pointer de-row-hover"
       @click="${() => dispatchParser({ type: "TOGGLE_FORM", payload: undefined })}"
     >
       <div class="adw-row-content">
-        <div class="adw-row-title">🛠️ Custom Parsers</div>
+        <div class="adw-row-title">
+          <span class="inline-flex items-center gap-2">
+            ${iconSlidersHorizontal(15)}
+            <span>Custom Parsers</span>
+          </span>
+        </div>
         <div class="adw-row-subtitle">Add or update custom extraction rules using JSON config &amp; regex flags.</div>
       </div>
-      <span class="text-xs text-muted">${isParserFormVisible ? "▲" : "▼"}</span>
+      <span class="inline-flex items-center de-muted transition-transform ${isParserFormVisible ? "rotate-180" : ""}">
+        ${iconChevronDown(14)}
+      </span>
     </div>
-    
+
     ${when(isParserFormVisible, () =>
       html`
-        <div class="p-4 border-t bg-black/[0.02]">
+        <div class="de-section-panel">
           ${customParsersHtml}
 
           <form @submit="${submitForm}" class="space-y-4">
             <div>
-              <label class="block text-sm font-bold text-gray-700 mb-1">JSON Extractor Config</label>
-              <p class="text-xs text-gray-500 mb-2">
-                Supports <code>metadataFlags</code> (default <code>"s"</code>) and <code>tableFlags</code> (default <code>"g"</code>), e.g. <code>"si"</code> or <code>"gm"</code>.
+              <label class="block text-sm font-bold mb-1">JSON Extractor Config</label>
+              <p class="text-xs de-muted mb-2">
+                Supports <code class="de-code-inline">metadataFlags</code> (default <code class="de-code-inline">"s"</code>) and <code class="de-code-inline">tableFlags</code> (default <code class="de-code-inline">"g"</code>), e.g. <code class="de-code-inline">"si"</code> or <code class="de-code-inline">"gm"</code>.
               </p>
               <textarea
                 id="configTextInput"
-                class="w-full h-56 font-mono text-xs p-2.5"
-                placeholder='{"name": "My Bank", "matches": ["Bank Statement"], "metadata": "Acc:\\\\s*(?<AccNo>\\\\d+)", "metadataFlags": "si", "table": "(?<Date>\\\\d{2}-\\\\d{2}-\\\\d{4})\\\\s+(?<Amt>[\\\\d,.]+)", "tableFlags": "gm"}'
+                class="de-textarea"
+                rows="14"
+                placeholder='{"name": "My Bank", "matches": ["Bank Statement"], "metadata": "Acc:\\s*(?<AccNo>\\d+)", "metadataFlags": "si", "table": "(?<Date>\\d{2}-\\d{2}-\\d{4})\\s+(?<Amt>[\\d,.]+)", "tableFlags": "gm"}'
                 .defaultValue=${textAreaDefault}
               ></textarea>
             </div>
@@ -2663,6 +2505,10 @@ function renderParserForm(
  * @param {string} templatesText
  */
 function renderTemplatesModal(dispatchParser, dispatchApp, templatesText) {
+  const closeModal = () => {
+    dispatchParser({ type: "TOGGLE_TEMPLATES_MODAL", payload: false });
+  };
+
   const saveTemplates = () => {
     /** @type {string} */
     // @ts-ignore
@@ -2673,7 +2519,7 @@ function renderTemplatesModal(dispatchParser, dispatchApp, templatesText) {
       const newParsers = list.map((item) => normalizeParserConfigObject(item));
 
       dispatchParser({ type: "UPDATE_PARSERS", payload: newParsers });
-      dispatchParser({ type: "TOGGLE_TEMPLATES_MODAL", payload: false });
+      closeModal();
       dispatchParser({ type: "SET_TEMPLATES_TEXT", payload: "" });
       dispatchApp({
         type: "SET_STATUS",
@@ -2693,65 +2539,38 @@ function renderTemplatesModal(dispatchParser, dispatchApp, templatesText) {
     }
   };
 
-  return html`
-    <div class="fixed inset-0 z-50 flex items-center justify-center modal-backdrop">
-      <div
-        class="bg-white rounded-lg shadow-xl p-6 w-full max-w-2xl mx-4 flex flex-col max-h-[90vh]"
-      >
-        <div class="flex justify-between items-center mb-4">
-          <h3 class="text-xl font-bold text-gray-800">Manage All Custom Parsers (JSON)</h3>
-          <button
-            @click="${() =>
-              dispatchParser({
-                type: "TOGGLE_TEMPLATES_MODAL",
-                payload: false,
-              })}"
-            class="text-gray-500 hover:text-gray-700"
-          >
-            ✕
-          </button>
-        </div>
-        <p class="text-sm text-gray-600 mb-4">
-          Edit or paste a JSON array of custom parser configs below. Each entry supports
-          <code class="font-mono">name</code>, <code class="font-mono">matches</code>,
-          <code class="font-mono">metadata</code>, <code class="font-mono">metadataFlags</code>,
-          <code class="font-mono">table</code>, and <code class="font-mono">tableFlags</code>.
-        </p>
-
-        <textarea
-          id="templatesTextarea"
-          class="flex-grow w-full border border-gray-300 rounded-lg p-3 font-mono text-xs mb-4 focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-          rows="15"
-          .value="${templatesText}"
-          @input="${(/** @type {InputEvent} */ e) =>
-            dispatchParser({
-              type: "SET_TEMPLATES_TEXT",
-              // @ts-ignore we know this works
-              payload: e.target.value,
-            })}"
-        ></textarea>
-
-        <div class="flex justify-end space-x-3">
-          <button
-            @click="${() =>
-              dispatchParser({
-                type: "TOGGLE_TEMPLATES_MODAL",
-                payload: false,
-              })}"
-            class="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 font-medium text-sm transition"
-          >
-            Cancel
-          </button>
-          <button
-            @click="${saveTemplates}"
-            class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium text-sm transition"
-          >
-            Save All Changes
-          </button>
-        </div>
-      </div>
-    </div>
+  const content = html`
+    <p class="text-sm de-muted mb-4">
+      Edit or paste a JSON array of custom parser configs below. Each entry supports
+      <code class="de-code-inline">name</code>, <code class="de-code-inline">matches</code>,
+      <code class="de-code-inline">metadata</code>, <code class="de-code-inline">metadataFlags</code>,
+      <code class="de-code-inline">table</code>, and <code class="de-code-inline">tableFlags</code>.
+    </p>
+    <textarea
+      id="templatesTextarea"
+      class="de-textarea"
+      rows="12"
+      style="max-height: 45vh;"
+      .value="${templatesText}"
+      @input="${(/** @type {InputEvent} */ e) =>
+        dispatchParser({
+          type: "SET_TEMPLATES_TEXT",
+          // @ts-ignore we know this works
+          payload: e.target.value,
+        })}"
+    ></textarea>
   `;
+
+  return lwDialog(
+    true,
+    "Manage All Custom Parsers (JSON)",
+    content,
+    [
+      { label: "Cancel", onClick: () => {}, variant: "secondary" },
+      { label: "Save All Changes", onClick: saveTemplates, variant: "primary", closeOnClick: false },
+    ],
+    closeModal,
+  );
 }
 
 /**
@@ -2803,63 +2622,48 @@ function renderPasswordModal(
     });
   };
 
-  return html`
-    <div class="fixed inset-0 z-50 flex items-center justify-center modal-backdrop">
-      <div class="adw-card shadow-xl w-full max-w-sm mx-4 overflow-hidden">
-        <div class="header-bar">
-          <div class="header-bar-title">Password Required</div>
-        </div>
-        
-        <div class="p-6 space-y-4">
-          <p class="text-sm text-center text-muted">
-            The file <span class="font-bold text-blue-600">${passwordModal.fileName}</span> is encrypted.
-          </p>
-          
+  const content = html`
+    <div class="space-y-4">
+      <p class="text-sm text-center de-muted">
+        The file <span class="font-bold de-accent-text">${passwordModal.fileName}</span> is encrypted.
+      </p>
+
+      <input
+        type="password"
+        id="passwordInput"
+        class="w-full"
+        placeholder="Enter PDF Password"
+        .value="${passwordModal.passwordInput}"
+        @input="${updatePassInput}"
+        @keydown="${(/** @type {KeyboardEvent} */ e) => {
+          if (e.key === "Enter") handlePasswordSubmit();
+        }}"
+        autofocus
+      />
+
+      ${lwCard(lwRow(
+        "Remember password",
+        "Use for subsequent files.",
+        html`
           <input
-            type="password"
-            id="passwordInput"
-            class="w-full"
-            placeholder="Enter PDF Password"
-            .value="${passwordModal.passwordInput}"
-            @input="${updatePassInput}"
-            @keydown="${(/** @type {KeyboardEvent} */ e) => {
-              if (e.key === "Enter") handlePasswordSubmit();
-            }}"
-            autofocus
+            type="checkbox"
+            id="useForSubsequent"
+            class="nd-switch"
+            ?checked="${passwordModal.useForSubsequent}"
+            @change="${updateCheckbox}"
           />
-
-          <div class="adw-card">
-            <div class="adw-row">
-              <div class="adw-row-content">
-                <div class="adw-row-title">Remember password</div>
-                <div class="adw-row-subtitle">Use for subsequent files.</div>
-              </div>
-              <input
-                type="checkbox"
-                id="useForSubsequent"
-                class="nd-switch"
-                ?checked="${passwordModal.useForSubsequent}"
-                @change="${updateCheckbox}"
-              />
-            </div>
-          </div>
-
-          <div class="flex flex-col gap-2 mt-4">
-            <button
-              @click="${handlePasswordSubmit}"
-              class="btn btn-primary w-full"
-            >
-              Unlock
-            </button>
-            <button
-              @click="${handlePasswordSkip}"
-              class="btn btn-flat w-full"
-            >
-              Skip File
-            </button>
-          </div>
-        </div>
-      </div>
+        `,
+      ))}
     </div>
   `;
+
+  return lwDialog(
+    true,
+    "Password Required",
+    content,
+    [
+      { label: "Skip File", onClick: handlePasswordSkip, variant: "secondary" },
+      { label: "Unlock", onClick: handlePasswordSubmit, variant: "primary" },
+    ],
+  );
 }

@@ -681,7 +681,7 @@ export const lwProgressBar = (title, percent, subtitle) => html`
  * @param {boolean} open
  * @param {string} title
  * @param {import("lit-html").TemplateResult} content
- * @param {Array<{label: string, onClick: () => void, variant?: 'primary'|'secondary'|'destructive'}>} actions
+ * @param {Array<{label: string, onClick: () => void, variant?: 'primary'|'secondary'|'destructive', closeOnClick?: boolean}>} actions
  * @param {() => void} [onClose]
  */
 export const lwDialog = (open, title, content, actions = [], onClose = null) => {
@@ -710,7 +710,10 @@ export const lwDialog = (open, title, content, actions = [], onClose = null) => 
                 destructive: 'btn btn-destructive',
               }[a.variant] || 'btn btn-secondary';
               return html`
-                <button class="${variantClass}" @click="${() => { a.onClick(); closeDialog(); }}">
+                <button class="${variantClass}" @click="${() => {
+                  a.onClick();
+                  if (a.closeOnClick !== false) closeDialog();
+                }}">
                   ${a.label}
                 </button>
               `;
