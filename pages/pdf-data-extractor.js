@@ -13,7 +13,7 @@ import {
 import "/components/drop-zone.js";
 import "/components/simple-table.js";
 import "/components/status-message.js";
-import { generalDocumentParser, loadBuiltInParsers } from "/data-extractor.js";
+import { loadBuiltInParsers } from "/data-extractor.js";
 import {
   lwBadge,
   lwCard,
@@ -49,9 +49,21 @@ import {
   readStorageJson,
   writeStorageJson,
 } from "/utils/browser-utils.js";
+import {
+  buildDetailedExportData,
+  buildDetailedGroupData,
+  buildMetadataDisplayData,
+  generateConsolidatedTables,
+  groupDocumentsByType,
+  normalizeParserConfigObject,
+  normalizeViewPreferences,
+  parseDocumentText,
+  parseParserJsonConfig,
+} from "/pdf-extractor-utils.js";
 
 // --- CONSTANTS & GLOBALS ---
 const LOCAL_STORAGE_KEY = "dataExtractorCustomParsers";
+const VIEW_PREFS_STORAGE_KEY = "dataExtractorViewPreferences";
 
 /** @type {ParserState} */
 const initialParserState = {
@@ -97,10 +109,14 @@ const initialParserState = {
 /* @returns {ParserState} */
 const parserInit = (/** @type {ParserState} */ state) => {
   const parsers = readStorageJson(LOCAL_STORAGE_KEY, null);
+  const prefs = normalizeViewPreferences(
+    readStorageJson(VIEW_PREFS_STORAGE_KEY, null),
+  );
+  const nextState = { ...state, selectedParser: prefs.selectedParser };
   if (Array.isArray(parsers)) {
-    return { ...state, customParsers: parsers };
+    nextState.customParsers = parsers;
   }
-  return state;
+  return nextState;
 };
 
 /**
@@ -160,277 +176,6 @@ const INITIAL_MODAL_STATE = {
 };
 
 // --- Utility Functions ---
-
-/**
- * Normalize and validate a parsed JSON custom parser config object.
- * Supports flat `{ metadata, metadataFlags, table, tableFlags }` and
- * nested `{ metadata: { pattern, flags }, table: { pattern, flags } }`.
- *
- * @param {any} raw
- */
-function normalizeParserConfigObject(raw) {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new Error("Config must be a JSON object.");
-  }
-
-  const name = typeof raw.name === "string" ? raw.name.trim() : "";
-  if (!name) {
-    throw new Error('Field "name" (non-empty string) is required.');
-  }
-
-  let matches = [];
-  if (Array.isArray(raw.matches)) {
-    matches = raw.matches
-      .map((/** @type {any} */ s) => (typeof s === "string" ? s.trim() : ""))
-      .filter((/** @type {string} */ s) => s.length > 0);
-  } else if (typeof raw.matches === "string") {
-    matches = raw.matches
-      .split(",")
-      .map((/** @type {string} */ s) => s.trim())
-      .filter((/** @type {string} */ s) => s.length > 0);
-  }
-  if (matches.length === 0) {
-    throw new Error('Field "matches" must contain at least one keyword string.');
-  }
-
-  let metadata = "";
-  let metadataFlags = typeof raw.metadataFlags === "string" ? raw.metadataFlags : "s";
-  if (raw.metadata && typeof raw.metadata === "object" && !Array.isArray(raw.metadata)) {
-    metadata = typeof raw.metadata.pattern === "string" ? raw.metadata.pattern : "";
-    if (typeof raw.metadata.flags === "string") metadataFlags = raw.metadata.flags;
-  } else if (typeof raw.metadata === "string") {
-    metadata = raw.metadata;
-  }
-
-  let table = "";
-  let tableFlags = typeof raw.tableFlags === "string" ? raw.tableFlags : "g";
-  if (raw.table && typeof raw.table === "object" && !Array.isArray(raw.table)) {
-    table = typeof raw.table.pattern === "string" ? raw.table.pattern : "";
-    if (typeof raw.table.flags === "string") tableFlags = raw.table.flags;
-  } else if (typeof raw.table === "string") {
-    table = raw.table;
-  }
-
-  if (table && !tableFlags.includes("g")) {
-    tableFlags = `${tableFlags}g`;
-  }
-
-  if (metadata) {
-    try {
-      new RegExp(metadata, metadataFlags);
-    } catch (e) {
-      throw new Error(`Invalid metadata regex or flags ("${metadataFlags}"): ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
-
-  if (table) {
-    try {
-      new RegExp(table, tableFlags);
-    } catch (e) {
-      throw new Error(`Invalid table regex or flags ("${tableFlags}"): ${e instanceof Error ? e.message : String(e)}`);
-    }
-  }
-
-  return {
-    name,
-    matches,
-    metadata,
-    metadataFlags,
-    table,
-    tableFlags,
-  };
-}
-
-/**
- * Parse a single JSON parser config string.
- * @param {string} jsonText
- */
-function parseParserJsonConfig(jsonText) {
-  let parsed;
-  try {
-    parsed = JSON.parse(jsonText);
-  } catch (e) {
-    throw new Error(`Invalid JSON: ${e instanceof Error ? e.message : String(e)}`);
-  }
-  return normalizeParserConfigObject(parsed);
-}
-
-/**
- * Compile a custom or built-in regex pattern with optional flags.
- * @param {RegExp | string | undefined} pattern
- * @param {string | undefined} flags
- * @param {string} defaultFlags
- * @param {boolean} [ensureGlobal]
- * @returns {RegExp | undefined}
- */
-function compileParserRegex(pattern, flags, defaultFlags, ensureGlobal = false) {
-  if (!pattern) return undefined;
-  if (pattern instanceof RegExp) return pattern;
-  if (typeof pattern === "string") {
-    let effectiveFlags = typeof flags === "string" ? flags : defaultFlags;
-    if (ensureGlobal && !effectiveFlags.includes("g")) {
-      effectiveFlags = `${effectiveFlags}g`;
-    }
-    return new RegExp(pattern, effectiveFlags);
-  }
-  return undefined;
-}
-
-// TODO: find the metadataList
-/**
- * @param {any[]} metadataList
- */
-function generateConsolidatedTables(metadataList) {
-  /** @type {Object.<string, any>} */
-  const groups = {};
-  metadataList.forEach((item) => {
-    if (!groups[item.docType]) groups[item.docType] = [];
-    groups[item.docType].push(item);
-  });
-
-  return Object.keys(groups).map((type) => {
-    const items = groups[type];
-    const keys = new Set();
-    items.forEach((/** @type {{ fields: {}; }} */ i) =>
-      Object.keys(i.fields).forEach((k) => keys.add(k))
-    );
-    const header = Array.from(keys);
-
-    const rows = items.map(
-      (
-        /** @type {{ fileName: any; fields: { [x: string]: any; }; }} */ item,
-      ) => {
-        const rowData = [item.fileName];
-        header.forEach((h) => {
-          rowData.push(item.fields[h] || "");
-        });
-        return rowData;
-      },
-    );
-
-    return {
-      title: type,
-      headers: ["Source File", ...header],
-      rows: rows,
-    };
-  });
-}
-
-/**
- * Group documents by document type, preserving first-seen order.
- * @param {Docs[]} documents
- * @returns {Array<{ docType: string, docs: Docs[] }>}
- */
-function groupDocumentsByType(documents) {
-  /** @type {Map<string, Docs[]>} */
-  const groups = new Map();
-  for (const doc of Array.isArray(documents) ? documents : []) {
-    const docType = doc.docType || "Unknown";
-    if (!groups.has(docType)) groups.set(docType, []);
-    groups.get(docType).push(doc);
-  }
-  return Array.from(groups.entries()).map(([docType, docs]) => ({ docType, docs }));
-}
-
-/**
- * Build one table matrix for a group of documents of the same type.
- * @param {Docs[]} docs
- * @param {boolean} inlineMetadata
- * @param {boolean} includeFileName
- * @returns {any[][]}
- */
-function buildDetailedGroupData(docs, inlineMetadata, includeFileName = true) {
-  /** @type {string[]} */
-  const tableHeaders = [];
-  /** @type {string[]} */
-  const metaKeys = [];
-  for (const doc of docs) {
-    for (const h of doc.headers || []) {
-      const key = String(h);
-      if (!tableHeaders.includes(key)) tableHeaders.push(key);
-    }
-    if (inlineMetadata) {
-      for (const k of Object.keys(doc.metadata || {})) {
-        if (!metaKeys.includes(k)) metaKeys.push(k);
-      }
-    }
-  }
-  const headers = [
-    ...(includeFileName ? ["Source File"] : []),
-    ...tableHeaders,
-    ...metaKeys,
-  ];
-  const rows = [];
-  for (const doc of docs) {
-    const docRows = Array.isArray(doc.rows) ? doc.rows : [];
-    const docHeaders = Array.isArray(doc.headers) ? doc.headers : [];
-    for (const row of docRows) {
-      /** @type {Record<string, any>} */
-      const byHeader = {};
-      docHeaders.forEach((h, i) => {
-        byHeader[String(h)] = row?.[i] ?? "";
-      });
-      rows.push([
-        ...(includeFileName ? [doc.fileName || ""] : []),
-        ...tableHeaders.map((h) => byHeader[h] ?? ""),
-        ...metaKeys.map((k) => doc.metadata?.[k] ?? ""),
-      ]);
-    }
-  }
-  return [headers, ...rows];
-}
-
-/**
- * Build a grouped export dataset for detailed output.
- * When multiple document types exist, each type is preceded by a heading row
- * with no per-row document type column. Single-type exports omit the heading.
- * @param {Docs[]} documents
- * @param {boolean} inlineMetadata
- * @param {{ includeFileName?: boolean }} [options]
- * @returns {any[][]}
- */
-function buildDetailedExportData(documents, inlineMetadata, options = {}) {
-  const includeFileName = options.includeFileName !== false;
-  const groups = groupDocumentsByType(documents);
-  /** @type {any[][]} */
-  const output = [];
-  const includeHeadings = groups.length > 1;
-  groups.forEach((group, index) => {
-    if (includeHeadings) {
-      if (index > 0) output.push([]);
-      output.push([group.docType]);
-    }
-    output.push(...buildDetailedGroupData(group.docs, inlineMetadata, includeFileName));
-  });
-  return output;
-}
-
-/**
- * Build a flat metadata table for the non-inline detailed view.
- * @param {Docs[]} documents
- * @param {boolean} includeFileName
- * @returns {any[][]}
- */
-function buildMetadataDisplayData(documents, includeFileName = true) {
-  const docs = Array.isArray(documents) ? documents : [];
-  const headers = [
-    ...(includeFileName ? ["Source File"] : []),
-    "Field",
-    "Value",
-  ];
-  const rows = [];
-  for (const doc of docs) {
-    const entries = Object.entries(doc.metadata || {});
-    for (const [field, value] of entries) {
-      rows.push([
-        ...(includeFileName ? [doc.fileName || ""] : []),
-        field,
-        value,
-      ]);
-    }
-  }
-  return [headers, ...rows];
-}
 
 /** @type {Promise<any> | null} */
 let pdfJsLoadPromise = null;
@@ -646,6 +391,24 @@ const initialAppState = {
 };
 
 /**
+ * Load persisted view preferences into the initial app state.
+ * @param {AppState} state
+ * @returns {AppState}
+ */
+const appInit = (state) => {
+  const prefs = normalizeViewPreferences(
+    readStorageJson(VIEW_PREFS_STORAGE_KEY, null),
+  );
+  return {
+    ...state,
+    isTableVisible: prefs.isTableVisible,
+    isConsolidatedVisible: prefs.isConsolidatedVisible,
+    inlineMetadata: prefs.inlineMetadata,
+    excludeFileNameRow: prefs.excludeFileNameRow,
+  };
+};
+
+/**
  * @type {import("vendor/haunted.d.ts").Reducer<AppState, {type: string, payload: any}>}
  */
 function appReducer(state, action) {
@@ -706,7 +469,6 @@ function appReducer(state, action) {
         ...state,
         isResultVisible: false,
         documents: [],
-        inlineMetadata: true,
         consolidatedMetadata: [],
         savedPassword: "",
         status: { message: "", type: "" },
@@ -716,149 +478,7 @@ function appReducer(state, action) {
   }
 }
 
-// --- Pure Functional Helpers ---
-
-const createGroupFields = (match) => {
-  if (match.groups && Object.keys(match.groups).length > 0) {
-    return { ...match.groups };
-  }
-  if (match.length > 1) {
-    return Object.fromEntries(
-      match.slice(1).map((val, i) => [`Group ${i + 1}`, val ? val.trim() : ""])
-    );
-  }
-  return match[0] ? { Match: match[0].trim() } : {};
-};
-
-const buildSuccessResult = (
-  fileName,
-  docType,
-  parsedData,
-  rawText,
-  extraMetadata = []
-) => {
-  const metadataFields = parsedData?.metadataFields || {};
-  const hasMetadata = Object.keys(metadataFields).length > 0;
-  const metadataEntries = hasMetadata
-    ? [...extraMetadata, { fileName, docType, fields: metadataFields }]
-    : extraMetadata;
-
-  return {
-    matched: true,
-    metadataEntries,
-    doc: {
-      fileName,
-      docType,
-      metadata: metadataFields,
-      headers: parsedData?.headers || [],
-      rows: parsedData?.rows || [],
-      text: "",
-      rawText,
-      status: "success",
-    },
-  };
-};
-
-const buildFailureResult = (fileName, rawText) => ({
-  matched: false,
-  metadataEntries: [],
-  doc: {
-    fileName,
-    docType: "FAILED",
-    metadata: {},
-    headers: [],
-    rows: [],
-    text: "Error: Document type unknown. Data not extracted.",
-    rawText,
-    status: "error",
-  },
-});
-
-const matchesParser = (parser, selectedParser, cleanText) =>
-  selectedParser === "auto"
-    ? parser.matches.every((s) => cleanText.includes(s.toLowerCase()))
-    : parser.name === selectedParser;
-
-const runParser = (parser, rawText) => {
-  const { name, metadata, table, func = generalDocumentParser } = parser;
-  const parserAny = /** @type {any} */ (parser);
-  const effectiveMetaRx = compileParserRegex(metadata, parserAny.metadataFlags, "s", false);
-  const effectiveTableRx = compileParserRegex(table, parserAny.tableFlags, "g", true);
-
-  return {
-    name,
-    parsedData: func(rawText, effectiveMetaRx, effectiveTableRx, name),
-  };
-};
-
-const parseOneShot = (rawText, fileName, regexStr, isGlobal) => {
-  if (!regexStr || !regexStr.trim()) {
-    throw new Error("One-shot Regex is empty. Please enter a valid regex.");
-  }
-
-  const docType = "One-shot Regex";
-  const tableRx = isGlobal ? new RegExp(regexStr, "g") : undefined;
-  const metaRx = !isGlobal ? new RegExp(regexStr, "s") : undefined;
-
-  const initialMetadata = isGlobal
-    ? Array.from(rawText.matchAll(tableRx))
-        .map(createGroupFields)
-        .filter((fields) => Object.keys(fields).length > 0)
-        .map((fields) => ({ fileName, docType, fields }))
-    : [];
-
-  const parsedData = generalDocumentParser(rawText, metaRx, tableRx, docType);
-
-  return buildSuccessResult(fileName, docType, parsedData, rawText, initialMetadata);
-};
-
 // --- Main Pipeline ---
-
-/**
- * Parse already-extracted PDF raw text using the active parser configuration.
- *
- * @param {string} rawText
- * @param {string} fileName
- * @param {Parser[]} allParsers
- * @param {string} selectedParser
- * @param {string} oneShotRegex
- * @param {boolean} oneShotGlobal
- * @returns {{ doc: Docs, metadataEntries: DocMetadata[], matched: boolean }}
- */
-function parseDocumentText(
-  rawText,
-  fileName,
-  allParsers,
-  selectedParser,
-  oneShotRegex,
-  oneShotGlobal,
-) {
-  if (selectedParser === "one-shot") {
-    try {
-      return parseOneShot(rawText, fileName, oneShotRegex, oneShotGlobal);
-    } catch (e) {
-      console.error("One-shot Regex Error:", e);
-      throw new Error(
-        `Invalid One-shot Regex: ${e instanceof Error ? e.message : String(e)}`
-      );
-    }
-  }
-
-  const cleanCheckText = rawText.replace(/\s+/g, " ").toLowerCase();
-  const matchedParser = allParsers.find((p) =>
-    matchesParser(p, selectedParser, cleanCheckText)
-  );
-
-  if (!matchedParser) {
-    return buildFailureResult(fileName, rawText);
-  }
-
-  const { name, parsedData } = runParser(matchedParser, rawText);
-
-  return parsedData
-    ? buildSuccessResult(fileName, name, parsedData, rawText)
-    : buildFailureResult(fileName, rawText);
-}
 
 class FileProcessor {
   /**
@@ -1188,7 +808,7 @@ function App() {
   }, []);
 
   // --- App State (Replaces multiple useState calls) ---
-  const [appState, dispatchApp] = useReducer(appReducer, initialAppState);
+  const [appState, dispatchApp] = useReducer(appReducer, initialAppState, appInit);
 
   const {
     status,
@@ -1207,6 +827,23 @@ function App() {
     expandedTextFiles,
     extractorSearch,
   } = appState;
+
+  // Persist view preferences whenever they change.
+  useEffect(() => {
+    writeStorageJson(VIEW_PREFS_STORAGE_KEY, {
+      inlineMetadata,
+      excludeFileNameRow,
+      isTableVisible,
+      isConsolidatedVisible,
+      selectedParser,
+    });
+  }, [
+    inlineMetadata,
+    excludeFileNameRow,
+    isTableVisible,
+    isConsolidatedVisible,
+    selectedParser,
+  ]);
 
   // File Processor Instance
   /** @type {any}*/
@@ -1228,6 +865,17 @@ function App() {
     })),
     ...builtInParsers,
   ], [customParsers, builtInParsers]);
+
+  // Reset the selected parser if a saved custom/built-in parser no longer exists.
+  useEffect(() => {
+    if (parsersLoading) return;
+    if (selectedParser === "auto" || selectedParser === "one-shot") return;
+    const exists = allParsers.some((parser) => parser.name === selectedParser);
+    if (!exists) {
+      dispatchParser({ type: "SET_SELECTED_PARSER", payload: "auto" });
+    }
+  }, [parsersLoading, allParsers, selectedParser]);
+
 
   // --- Handlers (Memoized) ---
 
