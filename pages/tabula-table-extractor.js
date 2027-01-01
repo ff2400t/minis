@@ -8,6 +8,7 @@ import {
   lwStatusPage,
   lwMenuButton,
   lwMenuItem,
+  lwMenuRadioItem,
   lwMenuSection,
   lwMenuSeparator,
   lwToolbar,
@@ -33,6 +34,7 @@ import {
   iconLayers,
   iconFileDown,
   iconFileUp,
+  iconFileSpreadsheet,
   iconSave,
 } from "/components/icons.js";
 import { createViewportController } from "./tabula-viewport-controller.js";
@@ -46,6 +48,12 @@ import {
   parseTabulaTemplateConfig,
   mergeContinuationRows,
 } from "./tabula-utils.js";
+import {
+  TABULA_PARSERS,
+  TABULA_PARSER_OPTIONS,
+  detectBuiltinParserLayout,
+  cleanupMatrixForParser,
+} from "./tabula-parsers.js";
 import {
   stripExtension,
   matrixToCsv,
@@ -120,6 +128,7 @@ const initialState = {
   // Extraction Modes & Settings
   mode: 'lattice', // 'lattice' | 'stream'
   scope: 'page', // 'page' | 'file'
+  builtinParser: null, // null | 'sap' | 'tally'
   autoMode: true,
   pruneEmptyCols: initialAdvanced.pruneEmptyCols,
   detectRowBands: initialAdvanced.detectRowBands ?? true,
@@ -175,6 +184,9 @@ function appReducer(state, action) {
 
     case 'SET_SCOPE':
       return { ...state, scope: action.payload };
+
+    case 'SET_BUILTIN_PARSER':
+      return { ...state, builtinParser: action.payload || null };
 
     case 'SET_AUTO_MODE':
       return { ...state, autoMode: action.payload };
@@ -408,8 +420,77 @@ function getEffectiveCuts(pageNum) {
   return globalColumnDividers;
 }
 
+function getCurrentPageSize() {
+  const vp = currentRenderedViewport;
+  if (vp && Array.isArray(vp.viewBox) && vp.viewBox.length === 4) {
+    return {
+      width: Math.abs(vp.viewBox[2] - vp.viewBox[0]),
+      height: Math.abs(vp.viewBox[3] - vp.viewBox[1]),
+    };
+  }
+  return {};
+}
+
+function getParserLabel(parserId) {
+  return parserId && TABULA_PARSERS[parserId] ? TABULA_PARSERS[parserId].label : "Generic";
+}
+
+function clearBuiltinParserForManualEdit() {
+  if (store.getState().builtinParser) {
+    store.dispatch({ type: 'SET_BUILTIN_PARSER', payload: null });
+  }
+}
+
+/**
+ * Apply a built-in parser preset: switch to Stream mode, apply parser-tuned
+ * advanced settings, derive crop/column cuts for the current page, and extract.
+ * @param {string|null} parserId
+ */
+function applyBuiltinParser(parserId) {
+  const id = parserId || null;
+  const s = store.getState();
+  if (!id) {
+    store.dispatch({ type: 'SET_BUILTIN_PARSER', payload: null });
+    showToast('Built-in parser disabled — using generic extraction.');
+    runExtraction();
+    return;
+  }
+
+  const meta = TABULA_PARSERS[id];
+  if (!meta) return;
+
+  store.dispatch({ type: 'SET_BUILTIN_PARSER', payload: id });
+
+  if (!currentPdfDoc || !rawPageTextItems || rawPageTextItems.length === 0) {
+    showToast(`${meta.label} parser selected. Load a matching PDF to apply it.`);
+    return;
+  }
+
+  const pageNum = s.currentPage;
+  const layout = detectBuiltinParserLayout(id, rawPageTextItems, getCurrentPageSize());
+  if (!layout) {
+    showToast(`Could not detect ${meta.label} layout on Page ${pageNum}.`, 'error');
+    runExtraction();
+    return;
+  }
+
+  store.dispatch({ type: 'SET_MODE', payload: 'stream', user: true });
+  const mergedAdvanced = { ...store.getState().advanced, ...layout.advanced };
+  store.dispatch({ type: 'SET_ADVANCED_SETTINGS', payload: mergedAdvanced });
+
+  pageCropAreas[pageNum] = { ...layout.cropArea };
+  customColumnDividers[pageNum] = [...layout.columnDividers];
+  if (globalCropArea || globalColumnDividers) markPageOverride(pageNum);
+
+  updateCropBoxVisual();
+  drawDebugOverlay();
+  runExtraction();
+  showToast(`${meta.label} parser applied: ${layout.columns.length} columns detected.`);
+}
+
 // Apply current page's crop+cuts as the global template for all pages
 function applyCurrentAsGlobal() {
+  clearBuiltinParserForManualEdit();
   const pageNum = store.getState().currentPage;
   const crop = getEffectiveCrop(pageNum);
   const cuts = getEffectiveCuts(pageNum) || (streamColumnDividers.length > 0 ? streamColumnDividers : null);
@@ -428,6 +509,7 @@ function applyCurrentAsGlobal() {
 
 // Revert current page back to global template
 function resetCurrentPageToGlobal() {
+  clearBuiltinParserForManualEdit();
   const pageNum = store.getState().currentPage;
   delete pageOverrideFlags[pageNum];
   if (globalCropArea) pageCropAreas[pageNum] = { ...globalCropArea };
@@ -1167,7 +1249,7 @@ async function loadPDF(source, name = 'document.pdf', options = {}) {
       payload: { name, numPages: currentPdfDoc.numPages }
     });
 
-    await renderPage(1);
+    await renderPage(1, { applyParserDefaults: true });
   } catch (err) {
     console.error('PDF Load Error:', err);
     showToast('Error loading PDF: ' + err.message, 'error');
@@ -1188,7 +1270,7 @@ function computePageFitScale(page) {
   return Math.min(Math.max(fit, 0.25), 3);
 }
 
-async function renderPage(pageNum) {
+async function renderPage(pageNum, options = {}) {
   if (!currentPdfDoc) return;
   store.dispatch({ type: 'SET_LOADING', payload: `Rendering Page ${pageNum}...` });
 
@@ -1237,11 +1319,31 @@ async function renderPage(pageNum) {
       }
     }
 
-    if (store.getState().autoMode) {
+    const activeParser = store.getState().builtinParser;
+
+    let parserLayoutApplied = false;
+    if (activeParser && rawPageTextItems && rawPageTextItems.length > 0) {
+      const layout = detectBuiltinParserLayout(activeParser, rawPageTextItems, getCurrentPageSize());
+      if (layout) {
+        pageCropAreas[pageNum] = { ...layout.cropArea };
+        customColumnDividers[pageNum] = [...layout.columnDividers];
+        parserLayoutApplied = true;
+
+        if (options.applyParserDefaults) {
+          if (store.getState().mode !== 'stream') {
+            store.dispatch({ type: 'SET_MODE', payload: 'stream', user: true });
+          }
+          const mergedAdvanced = { ...store.getState().advanced, ...layout.advanced };
+          store.dispatch({ type: 'SET_ADVANCED_SETTINGS', payload: mergedAdvanced });
+        }
+      }
+    }
+
+    if (store.getState().autoMode && !parserLayoutApplied) {
       await autoSelectMode();
     }
 
-    if (!pageCropAreas[pageNum]) {
+    if (!parserLayoutApplied && !pageCropAreas[pageNum]) {
       if (globalCropArea) {
         // Inherit global crop template
         pageCropAreas[pageNum] = { ...globalCropArea };
@@ -1250,7 +1352,7 @@ async function renderPage(pageNum) {
       }
     }
     // Inherit global cuts if none set for this page
-    if (!customColumnDividers[pageNum] && globalColumnDividers) {
+    if (!parserLayoutApplied && !customColumnDividers[pageNum] && globalColumnDividers) {
       customColumnDividers[pageNum] = [...globalColumnDividers];
     }
 
@@ -1421,6 +1523,7 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
     getCutsForPage,
     cachedPageItems = null,
     ocrActive = false,
+    builtinParser = null,
     onProgress = null,
   } = opts;
 
@@ -1431,6 +1534,7 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
   let lastLatticeResult = null;
   let combinedColTypes = [];
   let colTypesInferred = false;
+  let parserAppliedCount = 0;
 
   const pageIndices = scope === 'file'
     ? Array.from({ length: pdfDoc.numPages }, (_, i) => i + 1)
@@ -1459,11 +1563,28 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
     }
 
     const cachePageNum = pdfDoc === currentPdfDoc ? p : null;
-    const pageCrop = getCropForPage ? getCropForPage(p, items) : autoDetectTableArea(items);
-    const userCuts = getCutsForPage ? getCutsForPage(p) : null;
+
+    let parserLayout = null;
+    if (builtinParser) {
+      const pageView = page.view || [0, 0, 612, 792];
+      const parserLayoutPageSize = {
+        width: Math.abs(pageView[2] - pageView[0]),
+        height: Math.abs(pageView[3] - pageView[1]),
+      };
+      parserLayout = detectBuiltinParserLayout(builtinParser, items, parserLayoutPageSize);
+      if (parserLayout) parserAppliedCount += 1;
+    }
+
+    const pageCrop = parserLayout
+      ? parserLayout.cropArea
+      : (getCropForPage ? getCropForPage(p, items) : autoDetectTableArea(items));
+    const userCuts = parserLayout
+      ? parserLayout.columnDividers
+      : (getCutsForPage ? getCutsForPage(p) : null);
+    const effectiveMode = parserLayout ? 'stream' : mode;
     let pMatrix = [];
 
-    if (mode === 'lattice') {
+    if (effectiveMode === 'lattice') {
       lastStreamRowBands = [];
       const res = await parseTabulaLattice(page, items, pageCrop, cachePageNum);
       lastLatticeResult = res;
@@ -1508,6 +1629,11 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
     }
   }
 
+  if (builtinParser && parserAppliedCount > 0 && combinedMatrix.length > 0) {
+    combinedMatrix = cleanupMatrixForParser(builtinParser, combinedMatrix);
+    combinedColTypes = inferColumnTypes(combinedMatrix);
+  }
+
   return {
     matrix: combinedMatrix,
     streamFallbackCount,
@@ -1515,6 +1641,8 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
     lastStreamRowBands,
     lastLatticeResult,
     colTypes: combinedColTypes,
+    parserAppliedCount,
+    parserPageCount: pageIndices.length,
   };
 }
 
@@ -1550,6 +1678,7 @@ async function runExtraction({ silentFast = false } = {}) {
       detectRowBands: s.detectRowBands,
       cachedPageItems: rawPageTextItems,
       ocrActive: s.ocrActive,
+      builtinParser: s.builtinParser,
       getCropForPage: (p) => getEffectiveCrop(p),
       getCutsForPage: (p) => getEffectiveCuts(p),
       onProgress: (p, total) => {
@@ -1566,6 +1695,10 @@ async function runExtraction({ silentFast = false } = {}) {
 
         // Discard stale extraction results superseded by a newer gesture/commit
     if (seq !== extractionSeq) return;
+
+    if (s.builtinParser && !silentFast && result.parserPageCount > 0 && result.parserAppliedCount === 0) {
+      showToast(`No ${getParserLabel(s.builtinParser)} layout detected — using generic extraction.`, 'info');
+    }
 
     // Auto-switch to Stream mode if Lattice failed and Stream fallback succeeded
     const latticeFailed = result.lastLatticeResult?.error || !result.lastLatticeResult?.matrix || result.lastLatticeResult?.matrix.length === 0;
@@ -1782,6 +1915,7 @@ const viewportController = createViewportController({
     drawDebugOverlay(draftCuts, draftCrop, hoverIdx);
   },
   onCommitCrop: (pageNum, crop) => {
+    clearBuiltinParserForManualEdit();
     pageCropAreas[pageNum] = { ...crop };
     if (globalCropArea) markPageOverride(pageNum);
     updateCropBoxVisual();
@@ -1789,6 +1923,7 @@ const viewportController = createViewportController({
     runExtraction({ silentFast: true });
   },
   onCommitCuts: (pageNum, cuts, action) => {
+    clearBuiltinParserForManualEdit();
     customColumnDividers[pageNum] = [...cuts];
     streamColumnDividers = [...cuts];
     if (globalColumnDividers) markPageOverride(pageNum);
@@ -2390,6 +2525,7 @@ async function batchExtractAll() {
           yTolerance: s.yTolerance,
           pruneEmptyCols: s.pruneEmptyCols,
           detectRowBands: s.detectRowBands,
+          builtinParser: s.builtinParser,
           getCropForPage: (p, pageItems) => {
             if (pageOverrideFlags[p] && pageCropAreas[p]) return pageCropAreas[p];
             if (globalCropArea) return globalCropArea;
@@ -2524,6 +2660,9 @@ async function importTemplateFile(file) {
       customColumnDividers[s.currentPage] = [...globalColumnDividers];
     }
 
+    if (store.getState().builtinParser) {
+      store.dispatch({ type: 'SET_BUILTIN_PARSER', payload: null });
+    }
     if (cfg.mode) store.dispatch({ type: 'SET_MODE', payload: cfg.mode, user: true });
     if (cfg.scope) store.dispatch({ type: 'SET_SCOPE', payload: cfg.scope });
     if (cfg.yTolerance != null) store.dispatch({ type: 'SET_Y_TOLERANCE', payload: cfg.yTolerance });
@@ -3087,6 +3226,9 @@ startxref
 // Unified Demo Loader
 async function loadDemo(type = 'lattice') {
   try {
+    if (store.getState().builtinParser) {
+      store.dispatch({ type: 'SET_BUILTIN_PARSER', payload: null });
+    }
     if (type === 'lattice') {
       await loadPDF(createLatticeDemoPdf(), 'Demo_Warehouse_Lattice.pdf');
       store.dispatch({ type: 'SET_MODE', payload: 'lattice' });
@@ -3119,6 +3261,29 @@ async function loadDemo(type = 'lattice') {
 
 // --- Libadwaita Lit-HTML Components ---
 
+function renderBuiltinParserMenu(state) {
+  const selected = state.builtinParser || "";
+  const label = selected && TABULA_PARSERS[selected]
+    ? `Parser: ${TABULA_PARSERS[selected].label}`
+    : "Parser: None";
+  const items = html`
+    ${lwMenuSection("Built-in Parser", html`
+      ${TABULA_PARSER_OPTIONS.map((opt) =>
+        lwMenuRadioItem(
+          opt.label,
+          selected === opt.value,
+          () => applyBuiltinParser(opt.value || null)
+        )
+      )}
+    `)}
+  `;
+  return lwMenuButton(label, items, {
+    placement: "bottom-end",
+    buttonClass: "btn btn-secondary btn-sm",
+    icon: iconFileSpreadsheet(15),
+  });
+}
+
 const Toolbar = (state, dispatch) => html`
   ${lwCard(lwToolbar({
     left: html`
@@ -3145,6 +3310,7 @@ const Toolbar = (state, dispatch) => html`
           label: "Lattice",
           active: state.mode === "lattice",
           onClick: () => {
+            clearBuiltinParserForManualEdit();
             dispatch({ type: "SET_MODE", payload: "lattice", user: true });
             runExtraction();
           },
@@ -3178,6 +3344,7 @@ const Toolbar = (state, dispatch) => html`
       ], "168px")}
     `,
     right: html`
+      ${renderBuiltinParserMenu(state)}
       ${lwMenuButton(
         "More",
         html`
@@ -3202,6 +3369,13 @@ const Toolbar = (state, dispatch) => html`
 const UtilityPane = (state, dispatch) => html`
   <div class="space-y-4">
     ${lwGroup("Extraction Options", lwCard(html`
+      ${lwRow(
+        "Built-in Parser",
+        state.builtinParser && TABULA_PARSERS[state.builtinParser]
+          ? TABULA_PARSERS[state.builtinParser].description
+          : "Auto-layout for SAP FBL1N or Tally ledger PDFs",
+        renderBuiltinParserMenu(state)
+      )}
       ${lwRow(
         "Prune Empty Cols",
         "Remove blank columns",
@@ -3410,6 +3584,7 @@ const DocumentViewport = (state, dispatch) => {
     ${lwMenuSection("Region & Cuts", html`
       ${lwMenuItem("Manual Bounds…", () => dispatch({ type: "OPEN_MODAL", payload: "manualBounds" }), false, iconCrop(15))}
       ${lwMenuItem("Reset Crop Area", () => {
+        clearBuiltinParserForManualEdit();
         delete pageCropAreas[state.currentPage];
         updateCropBoxVisual();
         runExtraction();
@@ -3440,6 +3615,7 @@ const DocumentViewport = (state, dispatch) => {
             class="btn btn-secondary btn-sm inline-flex items-center gap-1.5"
             title="Auto-detect table bounding box on this page"
             @click=${() => {
+              clearBuiltinParserForManualEdit();
               pageCropAreas[state.currentPage] = autoDetectTableArea(rawPageTextItems);
               updateCropBoxVisual();
               runExtraction();
@@ -3725,6 +3901,7 @@ const ManualBoundsModal = (state, dispatch) => {
     const x2 = parseFloat(document.getElementById("mbX2").value) || 612;
     const y1 = parseFloat(document.getElementById("mbY1").value) || 0;
     const y2 = parseFloat(document.getElementById("mbY2").value) || 792;
+    clearBuiltinParserForManualEdit();
     pageCropAreas[pageNum] = { x1: Math.min(x1, x2), x2: Math.max(x1, x2), y1: Math.min(y1, y2), y2: Math.max(y1, y2) };
     dispatch({ type: "CLOSE_MODAL" });
     updateCropBoxVisual();
