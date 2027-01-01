@@ -131,7 +131,7 @@ const initialState = {
   // Extraction Modes & Settings
   mode: 'lattice', // 'lattice' | 'stream'
   scope: 'page', // 'page' | 'file'
-  builtinParser: null, // null | 'sap' | 'tally'
+  builtinParser: null, // null | 'auto' | 'sap' | 'tally'
   autoMode: true,
   pruneEmptyCols: initialAdvanced.pruneEmptyCols,
   detectRowBands: initialAdvanced.detectRowBands ?? true,
@@ -1074,6 +1074,7 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
   let combinedColTypes = [];
   let colTypesInferred = false;
   let parserAppliedCount = 0;
+  let detectedParserId = builtinParser || null;
 
   const pageIndices = scope === 'file'
     ? Array.from({ length: pdfDoc.numPages }, (_, i) => i + 1)
@@ -1111,7 +1112,12 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
         height: Math.abs(pageView[3] - pageView[1]),
       };
       parserLayout = detectBuiltinParserLayout(builtinParser, items, parserLayoutPageSize);
-      if (parserLayout) parserAppliedCount += 1;
+      if (parserLayout) {
+        parserAppliedCount += 1;
+        // When "auto" is selected, remember which style actually matched so
+        // amount/row cleanup uses the correct preset.
+        if (parserLayout.parserId) detectedParserId = parserLayout.parserId;
+      }
     }
 
     const pageCrop = parserLayout
@@ -1169,7 +1175,7 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
   }
 
   if (builtinParser && parserAppliedCount > 0 && combinedMatrix.length > 0) {
-    combinedMatrix = cleanupMatrixForParser(builtinParser, combinedMatrix);
+    combinedMatrix = cleanupMatrixForParser(detectedParserId || builtinParser, combinedMatrix);
     combinedColTypes = inferColumnTypes(combinedMatrix);
   }
 

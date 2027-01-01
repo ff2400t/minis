@@ -70,10 +70,16 @@ export const TABULA_PARSERS = {
     label: "Tally Ledger",
     description: "Tally ledger / day-book PDF exports",
   },
+  auto: {
+    id: "auto",
+    label: "Auto (SAP / Tally)",
+    description: "Automatically detect SAP or Tally ledger layout from the page header",
+  },
 };
 
 export const TABULA_PARSER_OPTIONS = [
   { value: "", label: "None (Generic PDF)" },
+  { value: "auto", label: "Auto (SAP / Tally)" },
   { value: "sap", label: "SAP Ledger (FBL1N / FAGLL03)" },
   { value: "tally", label: "Tally Ledger" },
 ];
@@ -673,6 +679,20 @@ export function detectTallyLedgerLayout(items, pageSize = {}) {
 }
 
 /**
+ * Auto-detect a ledger layout by trying SAP first, then Tally.
+ *
+ * The returned layout carries the parserId of the style that actually
+ * matched ("sap" or "tally"), so downstream amount/row cleanup uses the
+ * correct preset even when the user selected "auto".
+ * @param {TabulaTextItem[]} items
+ * @param {{ width?: number, height?: number }} [pageSize]
+ * @returns {TabulaParserLayout | null}
+ */
+export function detectAutoLedgerLayout(items, pageSize = {}) {
+  return detectLedgerLayout("sap", items, pageSize) || detectLedgerLayout("tally", items, pageSize);
+}
+
+/**
  * Detect a layout for the requested built-in parser.
  * @param {string | null | undefined} parserId
  * @param {TabulaTextItem[]} items
@@ -680,6 +700,7 @@ export function detectTallyLedgerLayout(items, pageSize = {}) {
  * @returns {TabulaParserLayout | null}
  */
 export function detectBuiltinParserLayout(parserId, items, pageSize = {}) {
+  if (parserId === "auto") return detectAutoLedgerLayout(items, pageSize);
   if (parserId !== "sap" && parserId !== "tally") return null;
   return detectLedgerLayout(parserId, items, pageSize);
 }

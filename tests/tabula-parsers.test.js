@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   detectBuiltinParserLayout,
+  detectAutoLedgerLayout,
   detectSapLedgerLayout,
   detectTallyLedgerLayout,
   cleanupMatrixForParser,
@@ -251,5 +252,55 @@ describe("tabula-parsers: Tally ledger layout", () => {
     assert.equal(nodes[0].text, "Date");
     assert.equal(nodes[1].text, "Amount");
     assert.ok(nodes[1].x > nodes[0].x);
+  });
+});
+
+describe("tabula-parsers: Auto ledger layout", () => {
+  it("detects SAP layout when auto is selected", () => {
+    const layout = detectAutoLedgerLayout(makeSapItems(), { width: 792, height: 612 });
+    assert.ok(layout);
+    assert.equal(layout.parserId, "sap");
+    assert.equal(layout.columns.length, 16);
+  });
+
+  it("detects Tally layout when auto is selected", () => {
+    const layout = detectAutoLedgerLayout(makeTallyItems(), { width: 595, height: 841 });
+    assert.ok(layout);
+    assert.equal(layout.parserId, "tally");
+    assert.equal(layout.columns.length, 7);
+  });
+
+  it("detects auto through the shared entry point", () => {
+    const sapLayout = detectBuiltinParserLayout("auto", makeSapItems(), { width: 792, height: 612 });
+    assert.ok(sapLayout);
+    assert.equal(sapLayout.parserId, "sap");
+
+    const tallyLayout = detectBuiltinParserLayout("auto", makeTallyItems(), { width: 595, height: 841 });
+    assert.ok(tallyLayout);
+    assert.equal(tallyLayout.parserId, "tally");
+
+    const genericLayout = detectBuiltinParserLayout("auto", [
+      item("Company Name", 100, 700, 80, 10),
+      item("Page 1 of 3", 100, 690, 60, 10),
+    ]);
+    assert.equal(genericLayout, null);
+  });
+
+  it("auto cleanup trims and normalizes money but skips tally-specific rules", () => {
+    const header = [
+      "St", "G/L Acc", "BusA", "BP", "DocumentNo", "Clrng do", "Doc. Date",
+      "Pstng Date", "Ty", "Tx", "S", "Local Crcy Amt", "User Name", "Text",
+      "Reference", "OffsetAc",
+    ];
+    const row = [
+      "", "7369020", "3347", "UT01", "331034", "", "12.12.2026", "14.12.2026",
+      "SA", "V0", "", "1,23,456.78-", "HCC006044", "INV-26", "INV-26", "1404640",
+    ];
+    const total = ["*", "", "", "", "", "", "", "", "", "", "", "17,354,037.15-", "", "", "", ""];
+    const cleaned = cleanupMatrixForParser("auto", [header, row, header, total]);
+    // Repeated header row is dropped; money cells are normalized.
+    assert.equal(cleaned.length, 3);
+    assert.equal(cleaned[1][11], "-123456.78");
+    assert.equal(cleaned[2][11], "-17354037.15");
   });
 });
