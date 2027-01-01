@@ -3746,11 +3746,11 @@ const AdvancedSettingsModal = (state, dispatch) => {
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Gutter Width (pt)</label>
                 <input id="advMinGutterWidth" type="number" min="1" max="30" .value=${adv.minGutterWidth} @change=${(e) => handleNumber("minGutterWidth", e.target.value)} class="w-full" />
               </div>
-              <div class="col-span-2 flex items-center justify-between pt-1">
+              <div class="col-span-2 flex flex-col items-start gap-1 pt-1">
                 <label class="text-xs" style="color: var(--text-muted);">Detect Alternate Row Background Colors (for multi-line rows)</label>
                 <input id="advDetectRowBands" type="checkbox" class="nd-switch" .checked=${adv.detectRowBands ?? true} @change=${(e) => handleToggle("detectRowBands", e.target.checked)} />
               </div>
-              <div class="col-span-2 flex items-center justify-between pt-1">
+              <div class="col-span-2 flex flex-col items-start gap-1 pt-1">
                 <label class="text-xs" style="color: var(--text-muted);">Merge Continuation Rows (join wrapped narration lines)</label>
                 <input id="advMergeWrappedRows" type="checkbox" class="nd-switch" .checked=${adv.mergeWrappedRows ?? true} @change=${(e) => handleToggle("mergeWrappedRows", e.target.checked)} />
               </div>
@@ -3771,11 +3771,11 @@ const AdvancedSettingsModal = (state, dispatch) => {
 
           ${lwGroup("📋 Header Recognition", lwCard(html`
             <div class="p-4 grid grid-cols-2 gap-3">
-              <div class="col-span-2 flex items-center justify-between pt-1">
+              <div class="col-span-2 flex flex-col items-start gap-1 pt-1">
                 <label class="text-xs" style="color: var(--text-muted);">Auto-Detect Header Row</label>
                 <input id="advDetectHeader" type="checkbox" class="nd-switch" .checked=${adv.detectHeader !== false} @change=${(e) => handleToggle("detectHeader", e.target.checked)} />
               </div>
-              <div class="col-span-2 flex items-center justify-between pt-1">
+              <div class="col-span-2 flex flex-col items-start gap-1 pt-1">
                 <label class="text-xs" style="color: var(--text-muted);">Ignore Page Heading/Title Rows</label>
                 <input id="advIgnorePageHeading" type="checkbox" class="nd-switch" .checked=${adv.ignorePageHeading !== false} @change=${(e) => handleToggle("ignorePageHeading", e.target.checked)} />
               </div>
@@ -3868,46 +3868,64 @@ const AdvancedSettingsModal = (state, dispatch) => {
           `))}
 
           ${lwGroup("🧹 Matrix Cleanup", lwCard(html`
-            ${lwRow("Prune Empty Columns", "Remove columns with only whitespace", html`
-              <input id="advPruneEmptyCols" type="checkbox" class="nd-switch" ?checked=${adv.pruneEmptyCols} @change=${(e) => handleToggle("pruneEmptyCols", e.target.checked)} />
-            `)}
-            ${lwRow("Prune Empty Rows", "Remove rows with only whitespace", html`
-              <input id="advPruneEmptyRows" type="checkbox" class="nd-switch" ?checked=${adv.pruneEmptyRows} @change=${(e) => handleToggle("pruneEmptyRows", e.target.checked)} />
-            `)}
+            <div class="p-4 space-y-3">
+              <div class="flex flex-col items-start gap-1">
+                <label class="text-xs" style="color: var(--text-muted);">Prune Empty Columns</label>
+                <span class="text-xs" style="color: var(--text-muted);">Remove columns with only whitespace</span>
+                <input id="advPruneEmptyCols" type="checkbox" class="nd-switch" ?checked=${adv.pruneEmptyCols} @change=${(e) => handleToggle("pruneEmptyCols", e.target.checked)} />
+              </div>
+              <div class="flex flex-col items-start gap-1">
+                <label class="text-xs" style="color: var(--text-muted);">Prune Empty Rows</label>
+                <span class="text-xs" style="color: var(--text-muted);">Remove rows with only whitespace</span>
+                <input id="advPruneEmptyRows" type="checkbox" class="nd-switch" ?checked=${adv.pruneEmptyRows} @change=${(e) => handleToggle("pruneEmptyRows", e.target.checked)} />
+              </div>
+            </div>
           `))}
 
           ${lwGroup("⚡ Quick Extraction Options", lwCard(html`
             <div class="p-4 space-y-3">
-              ${lwRow("Prune Empty Columns", "Remove blank columns from result", html`
+              <div class="flex flex-col items-start gap-1">
+                <label class="text-xs" style="color: var(--text-muted);">Prune Empty Columns</label>
+                <span class="text-xs" style="color: var(--text-muted);">Remove blank columns from result</span>
                 <input type="checkbox" class="nd-switch" .checked=${state.pruneEmptyCols} @change=${(e) => {
                   dispatch({ type: "SET_PRUNE_COLS", payload: e.target.checked });
                   runExtraction();
                 }} />
-              `)}
-              ${lwRow("Debug Bounds", "Show table boxes & cut lines on canvas", html`
+              </div>
+              <div class="flex flex-col items-start gap-1">
+                <label class="text-xs" style="color: var(--text-muted);">Debug Bounds</label>
+                <span class="text-xs" style="color: var(--text-muted);">Show table boxes & cut lines on canvas</span>
                 <input type="checkbox" class="nd-switch" .checked=${state.showBounds} @change=${(e) => {
                   dispatch({ type: "SET_SHOW_BOUNDS", payload: e.target.checked });
                   drawDebugOverlay();
                 }} />
-              `)}
-              ${state.mode === "stream" ? lwRow("Detect Row Bands", "Group multi-line zebra rows by background color", html`
-                <input type="checkbox" class="nd-switch" .checked=${state.detectRowBands} @change=${(e) => {
-                  dispatch({ type: "SET_DETECT_ROW_BANDS", payload: e.target.checked });
-                  runExtraction();
-                }} />
-              `) : ""}
-              ${state.mode === "stream" ? lwRow("Merge Wrapped Rows", "Join continuation lines into narration", html`
-                <input type="checkbox" class="nd-switch" .checked=${state.mergeWrappedRows} @change=${(e) => {
-                  dispatch({ type: "SET_MERGE_WRAPPED_ROWS", payload: e.target.checked });
-                  runExtraction();
-                }} />
-              `) : ""}
-              ${state.mode === "stream" ? lwRow("Y-Gap Tolerance", "Row clustering tolerance (pt)", html`
-                <input type="number" min="1" max="15" .value=${state.yTolerance} style="width: 64px; text-align: center; padding: 4px 6px;" @change=${(e) => {
-                  dispatch({ type: "SET_Y_TOLERANCE", payload: parseFloat(e.target.value) || 6 });
-                  runExtraction();
-                }} />
-              `) : ""}
+              </div>
+              ${state.mode === "stream" ? html`
+                <div class="flex flex-col items-start gap-1">
+                  <label class="text-xs" style="color: var(--text-muted);">Detect Row Bands</label>
+                  <span class="text-xs" style="color: var(--text-muted);">Group multi-line zebra rows by background color</span>
+                  <input type="checkbox" class="nd-switch" .checked=${state.detectRowBands} @change=${(e) => {
+                    dispatch({ type: "SET_DETECT_ROW_BANDS", payload: e.target.checked });
+                    runExtraction();
+                  }} />
+                </div>
+                <div class="flex flex-col items-start gap-1">
+                  <label class="text-xs" style="color: var(--text-muted);">Merge Wrapped Rows</label>
+                  <span class="text-xs" style="color: var(--text-muted);">Join continuation lines into narration</span>
+                  <input type="checkbox" class="nd-switch" .checked=${state.mergeWrappedRows} @change=${(e) => {
+                    dispatch({ type: "SET_MERGE_WRAPPED_ROWS", payload: e.target.checked });
+                    runExtraction();
+                  }} />
+                </div>
+                <div class="flex flex-col items-start gap-1">
+                  <label class="text-xs" style="color: var(--text-muted);">Y-Gap Tolerance</label>
+                  <span class="text-xs" style="color: var(--text-muted);">Row clustering tolerance (pt)</span>
+                  <input type="number" min="1" max="15" .value=${state.yTolerance} style="width: 64px; text-align: center; padding: 4px 6px;" @change=${(e) => {
+                    dispatch({ type: "SET_Y_TOLERANCE", payload: parseFloat(e.target.value) || 6 });
+                    runExtraction();
+                  }} />
+                </div>
+              ` : ""}
             </div>
           `))}
 
