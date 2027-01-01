@@ -7,7 +7,7 @@ A brief guide to how `tabula-table-extractor` works under the hood (100% client-
 - **`pages/tabula-table-extractor.html`**: Entry shell loading Libadwaita styles (`unified-theme.css`, `nd-switch.css`), `<app-layout>`, CDN libraries (PDF.js `3.11.174`, SheetJS `xlsx 0.18.5`, Tesseract.js `v5`), and custom canvas/batch/drop-overlay CSS.
 - **`pages/tabula-table-extractor.js`**: Main application controller, state store, PDF/OCR rendering, Lattice/Stream extraction engines, interactive overlay handlers, batch queue, and `lit-html` UI components.
 - **`pages/tabula-utils.js`**: Shared helpers for Excel worksheet naming, portable JSON crop/cut templates, continuation-row merging, zebra-row background detection (`extractFilledRectsFromOpList`, `detectRowBackgroundBands`, `groupTextNodesWithRowBands`), and the crop/cut viewport interaction controller (`createViewportController`).
-- **`pages/tabula-parsers.js`**: Pure built-in layout parsers for SAP FBL1N/ALV and Tally ledger exports (`detectBuiltinParserLayout`, `cleanupMatrixForParser`). Derives crop boxes, column dividers and amount/row cleanup without DOM or PDF.js dependencies.
+- **`pages/tabula-parsers.js`**: Pure built-in layout presets for SAP FBL1N/ALV and Tally ledger exports (`detectBuiltinParserLayout`, `cleanupMatrixForParser`). Uses broad keyword families (not per-column regexes) plus PDF geometry to derive crop boxes, column dividers and amount/row cleanup without DOM or PDF.js dependencies.
 
 ## 2. State Management & Rendering
 

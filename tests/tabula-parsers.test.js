@@ -59,6 +59,12 @@ function makeSapItems() {
   ];
 }
 
+function renameItems(items, renames) {
+  return items.map((entry) => (
+    renames[entry.str] ? { ...entry, str: renames[entry.str] } : entry
+  ));
+}
+
 function makeTallyItems() {
   return [
     // Page title/metadata above the table (must be cropped out)
@@ -120,6 +126,27 @@ describe("tabula-parsers: SAP ledger layout", () => {
     assert.ok(layout.cropArea.y1 < 532.8);
   });
 
+  it("still detects renamed SAP columns and includes unknown headers", () => {
+    const items = renameItems(makeSapItems(), {
+      "G/L Acc": "Account",
+      "BusA": "Segment",
+      "DocumentNo": "Purchasing Doc",
+      "Clrng do": "Clearing Date",
+      "Doc. Date": "Document Date",
+      "Pstng Date": "Posting Date",
+      "Local Crcy Amt": "Amount",
+      "User Name": "Posted By",
+      "Reference": "Ref",
+      "OffsetAc": "Offset Account",
+    });
+    const layout = detectSapLedgerLayout(items, { width: 792, height: 612 });
+    assert.ok(layout);
+    assert.equal(layout.columns.length, 16);
+    assert.equal(layout.columns[0].key, "st");
+    assert.equal(layout.columns[11].key, "amount");
+    assert.ok(layout.columns.some((column) => column.key === "segment"));
+  });
+
   it("cleans trailing-minus amounts and deduplicates repeated headers", () => {
     const header = [
       "St", "G/L Acc", "BusA", "BP", "DocumentNo", "Clrng do", "Doc. Date",
@@ -159,6 +186,23 @@ describe("tabula-parsers: Tally ledger layout", () => {
     const creditCol = layout.columns.find((c) => c.key === "credit");
     assert.ok(debitCol && creditCol);
     assert.ok(debitCol.x > layout.columns.find((c) => c.key === "voucherNo").x);
+  });
+
+  it("still detects renamed Tally headers and keeps column roles", () => {
+    const items = renameItems(makeTallyItems(), {
+      "Date": "Txn Date",
+      "Particulars": "Narration",
+      "Vch Type": "Voucher Type",
+      "Vch No.": "Voucher No.",
+      "Debit": "Dr",
+      "Credit": "Cr",
+    });
+    const layout = detectTallyLedgerLayout(items, { width: 595, height: 841 });
+    assert.ok(layout);
+    assert.deepEqual(
+      layout.columns.map((c) => c.key),
+      ["date", "drcr", "particulars", "voucherType", "voucherNo", "debit", "credit"]
+    );
   });
 
   it("labels the synthetic Dr/Cr header, normalizes amounts and drops page artifacts", () => {

@@ -1,15 +1,18 @@
 /**
- * Built-in layout parsers for Tabula Table Extractor.
+ * Built-in layout presets for Tabula Table Extractor.
  *
- * Pure module (no DOM / PDF.js dependency) that inspects PDF.js text items and
- * derives a Stream-mode crop box, column dividers and parser cleanup rules for
- * common accounting exports:
+ * Pure module (no DOM / PDF.js dependency) that inspects positioned PDF.js
+ * text items and derives a Stream-mode crop box, column dividers and cleanup
+ * rules for common accounting exports:
  *
  * - SAP FBL1N / FAGLL03-style ALV ledgers
  * - Tally ledger / day-book exports
  *
- * All geometry is in PDF points (origin bottom-left), matching PDF.js
- * `item.transform` and Tabula's crop/cut template format.
+ * Header detection deliberately uses broad keyword families instead of one
+ * regex per column name, so minor column renames or version differences in
+ * SAP/Tally exports do not break the layout. Columns are still measured from
+ * PDF coordinates. All geometry is in PDF points (origin bottom-left), matching
+ * PDF.js `item.transform` and Tabula's crop/cut template format.
  */
 
 /**
@@ -75,85 +78,90 @@ export const TABULA_PARSER_OPTIONS = [
   { value: "tally", label: "Tally Ledger" },
 ];
 
-/** @type {Array<{ role: string, pattern: RegExp }>} */
-const SAP_HEADER_PATTERNS = [
-  { role: "st", pattern: /^st\.?$/ },
-  { role: "glAccount", pattern: /^(g\/?l\s*(acc(ount)?|acct)?|gl\s*account)$/ },
-  { role: "businessArea", pattern: /^(bus\.?\s*a(rea)?|busa)$/ },
-  { role: "businessPartner", pattern: /^(bp|business\s*partner)$/ },
-  { role: "documentNo", pattern: /^doc(ument)?\.?\s*(no\.?|number|#)?$/ },
-  { role: "clearingDate", pattern: /^(clrng|clearing)\s*(do|date)\.?$/ },
-  { role: "docDate", pattern: /^(doc\.?|document)\s*date$/ },
-  { role: "postingDate", pattern: /^(pstng|posting)\s*date$/ },
-  { role: "type", pattern: /^(ty|type)$/ },
-  { role: "transaction", pattern: /^(tx|tcode|trans(action)?)$/ },
-  { role: "specialGL", pattern: /^(s|special\s*g\/l)$/ },
-  { role: "amount", pattern: /^(local\s*crcy\s*amt|amount\s*in\s*local\s*curr?ency|amount|amt)$/ },
-  { role: "userName", pattern: /^(user\s*name|user|posted\s*by)$/ },
-  { role: "text", pattern: /^text$/ },
-  { role: "reference", pattern: /^(reference|ref\.?)$/ },
-  { role: "offsetAc", pattern: /^(offset\s*ac(c(t|ount)?)?|offsetac)$/ },
-  { role: "companyCode", pattern: /^(company\s*code|co\.?\s*code|bukrs)$/ },
-  { role: "fiscalYear", pattern: /^(fiscal\s*year|year|gjahr)$/ },
+// Broad keyword families used to recognise a header row and tell SAP/Tally
+// apart. They are intentionally loose: renamed or version-specific columns
+// only need a couple of surviving matches, and unknown columns still become
+// part of the layout because geometry is measured from all header tokens.
+const PARSER_CONFIG = {
+  sap: {
+    minColumns: 4,
+    minHints: 2,
+    hints: [
+      "pstng", "posting", "clrng", "clearing", "offset",
+      "g l acc", "gl acc", "gl account", "account", "acct",
+      "doc", "document", "local crcy", "currency", "amount", "amt",
+      "user", "reference", "fiscal", "company", "vendor", "customer",
+      "bus", "business area", "business partner", "text",
+    ],
+  },
+  tally: {
+    minColumns: 3,
+    minHints: 2,
+    hints: [
+      "date", "particular", "narration", "description", "detail",
+      "vch", "voucher", "debit", "credit", "balance", "ledger",
+      "dr cr", "gstin", "taxable", "amount", "amt",
+    ],
+  },
+};
+
+// Shared row-start pattern for both ledger styles: 12.12.2026 or 1-Apr-24.
+const DATE_ANCHOR_PATTERN =
+  "^\\s*(?:\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4}|\\d{1,2}[-/.]?[A-Za-z]{3,9}[-/.]?\\d{2,4})\\b";
+
+const MULTI_SPACE_SPLIT = /(\s{2,}|\t)/;
+const DR_CR_SUFFIX = /(?:^|\s)(?:dr|cr)\.?$/i;
+const CURRENCY_AND_SEPARATORS = /[₹$€£,\s]/g;
+const MONEY_VALUE = /^\d+(?:\.\d+)?$/;
+const ZERO_VALUE = /^0(?:\.0+)?$/;
+
+const TALLY_SKIP_PREFIXES = [
+  "continued",
+  "carried over",
+  "brought forward",
+  "balance c f",
+  "balance b f",
 ];
 
-const SAP_DISTINCTIVE_ROLES = new Set([
-  "glAccount",
-  "documentNo",
-  "clearingDate",
-  "docDate",
-  "postingDate",
-  "amount",
-  "userName",
-  "reference",
-  "offsetAc",
-]);
-
-const SAP_ANCHOR_PATTERN = "^\\d{1,2}\\.\\d{1,2}\\.\\d{4}$";
-
-/** @type {Array<{ role: string, pattern: RegExp }>} */
-const TALLY_HEADER_PATTERNS = [
-  { role: "date", pattern: /^(date|voucher\s*date|txn\s*date|transaction\s*date)$/ },
-  { role: "particulars", pattern: /^(particulars|narration|description|details)$/ },
-  { role: "ledger", pattern: /^(ledger|ledger\s*name|party\s*name|account|account\s*name|name)$/ },
-  { role: "voucherType", pattern: /^(vch\.?\s*type|voucher\s*type|type)$/ },
-  { role: "voucherNo", pattern: /^(vch\.?\s*no\.?|voucher\s*no\.?|voucher\s*number|doc\.?\s*no\.?|document\s*no\.?)$/ },
-  { role: "debit", pattern: /^(debit|dr\.?|debit\s*(amount|amt)?)$/ },
-  { role: "credit", pattern: /^(credit|cr\.?|credit\s*(amount|amt)?)$/ },
-  { role: "amount", pattern: /^(amount|amt)$/ },
-  { role: "balance", pattern: /^(balance|closing\s*balance|running\s*balance|bal\.?)$/ },
-  { role: "drcr", pattern: /^(dr\s*\/\s*cr|debit\s*\/\s*credit|d\s*\/\s*c|dr\/cr)$/ },
-  { role: "reference", pattern: /^(reference|ref\.?|bill\s*no\.?|invoice\s*no\.?|inv\.?\s*no\.?|challan.*)$/ },
-  { role: "gstin", pattern: /^(gstin|gst\s*in|gst\s*no\.?)$/ },
-  { role: "taxable", pattern: /^(taxable\s*(value|amount)?|taxable)$/ },
-  { role: "tax", pattern: /^(tax|gst|igst|cgst|sgst|tds)$/ },
+const TALLY_KEY_ALIASES = [
+  ["drcr", ["dr cr", "debit credit"]],
+  ["voucherType", ["vch type", "voucher type"]],
+  ["voucherNo", ["vch no", "voucher no", "voucher number", "doc no", "document no"]],
+  ["particulars", ["particular", "narration", "description", "detail"]],
+  ["debit", ["debit", "dr"]],
+  ["credit", ["credit", "cr"]],
+  ["balance", ["balance"]],
+  ["ledger", ["ledger", "party name", "account name"]],
+  ["amount", ["amount", "amt"]],
+  ["date", ["date"]],
+  ["reference", ["reference", "ref", "bill no", "invoice no"]],
+  ["gstin", ["gstin", "gst in", "gst no"]],
+  ["taxable", ["taxable"]],
+  ["tax", ["tax", "gst", "igst", "cgst", "sgst", "tds"]],
 ];
-
-const TALLY_DISTINCTIVE_ROLES = new Set([
-  "date",
-  "particulars",
-  "ledger",
-  "voucherType",
-  "voucherNo",
-  "debit",
-  "credit",
-  "amount",
-  "balance",
-]);
-
-const TALLY_ANCHOR_PATTERN = "^\\s*\\d{1,2}[-/.](?:\\d{1,2}|[A-Za-z]{3,9})[-/.]\\d{2,4}\\b";
 
 /**
- * Normalize a header label for pattern matching.
+ * Lowercase a label and split punctuation/camelCase into words.
  * @param {string} text
  * @returns {string}
  */
 function normalizeLabel(text) {
   return String(text ?? "")
-    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .toLowerCase()
-    .replace(/[–—]/g, "-")
-    .replace(/\s+/g, " ");
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+/**
+ * Match a single keyword (word-prefix) or phrase against a normalized label.
+ * @param {string} normalized
+ * @param {string} term
+ * @returns {boolean}
+ */
+function labelMatches(normalized, term) {
+  if (term.includes(" ")) return normalized.includes(term);
+  return normalized.split(" ").some((token) => token.startsWith(term));
 }
 
 /**
@@ -176,24 +184,23 @@ export function normalizeParserTextItems(items) {
     const nodeWidth = Number(item.width) || 0;
     const nodeHeight = Number(item.height) || Math.abs(Number(transform[3])) || 10;
 
-    if (/\s{2,}|\t/.test(rawStr)) {
-      const parts = rawStr.split(/(\s{2,}|\t)/);
+    if (MULTI_SPACE_SPLIT.test(rawStr)) {
+      const parts = rawStr.split(MULTI_SPACE_SPLIT);
       const totalChars = Math.max(1, rawStr.length);
       let offsetChars = 0;
       for (const part of parts) {
         if (!part) continue;
         const partLen = part.length;
-        if (/^\s+$/.test(part) || part === "\t") {
+        if (part.trim().length === 0) {
           offsetChars += partLen;
           continue;
         }
         const ratio = offsetChars / totalChars;
-        const partWidth = Math.max(12, nodeWidth * (partLen / totalChars));
         nodes.push({
           text: part.trim(),
           x: baseX + nodeWidth * ratio,
           y: baseY,
-          width: partWidth,
+          width: Math.max(12, nodeWidth * (partLen / totalChars)),
           height: nodeHeight,
         });
         offsetChars += partLen;
@@ -209,7 +216,7 @@ export function normalizeParserTextItems(items) {
     }
   }
 
-  return nodes.filter((n) => n.text.length > 0);
+  return nodes.filter((node) => node.text.length > 0);
 }
 
 /**
@@ -225,101 +232,124 @@ function groupNodesIntoRows(nodes, tolerance = 3) {
 
   for (const node of sorted) {
     const existing = rows.find((row) => Math.abs(row.y - node.y) <= tolerance);
-    if (existing) {
-      existing.items.push(node);
-    } else {
-      rows.push({ y: node.y, items: [node] });
-    }
+    if (existing) existing.items.push(node);
+    else rows.push({ y: node.y, items: [node] });
   }
 
-  for (const row of rows) {
-    row.items.sort((a, b) => a.x - b.x);
-  }
+  for (const row of rows) row.items.sort((a, b) => a.x - b.x);
   return rows;
 }
 
 /**
- * Match a header label against a parser's role patterns.
- * @param {string} text
- * @param {Array<{ role: string, pattern: RegExp }>} patterns
- * @returns {string | null}
+ * Count header items matching any of a parser's keyword hints.
+ * @param {TabulaTextNode[]} items
+ * @param {string[]} hints
+ * @returns {number}
  */
-function matchHeaderRole(text, patterns) {
-  const label = normalizeLabel(text);
-  for (const entry of patterns) {
-    if (entry.pattern.test(label)) return entry.role;
+function countHintItems(items, hints) {
+  let count = 0;
+  for (const item of items) {
+    const label = normalizeLabel(item.text);
+    if (label && hints.some((hint) => labelMatches(label, hint))) count += 1;
   }
-  return null;
+  return count;
 }
 
 /**
+ * Locate the most likely header row for a parser.
  * @param {Array<{ y: number, items: TabulaTextNode[] }>} rows
- * @param {Array<{ role: string, pattern: RegExp }>} patterns
- * @param {Set<string>} distinctiveRoles
- * @param {{ minMatches: number, minDistinctive: number }} thresholds
+ * @param {'sap'|'tally'} parserId
+ * @returns {{ index: number, hints: number, score: number } | null}
  */
-function findHeaderRow(rows, patterns, distinctiveRoles, thresholds) {
+function findHeaderRow(rows, parserId) {
+  const config = PARSER_CONFIG[parserId];
+  const otherId = parserId === "sap" ? "tally" : "sap";
   let best = null;
-  let bestScore = -1;
 
   for (let i = 0; i < Math.min(rows.length, 30); i++) {
-    const row = rows[i];
-    const roles = row.items
-      .map((item) => matchHeaderRole(item.text, patterns))
-      .filter((role) => role !== null);
-    const uniqueRoles = new Set(roles);
-    const distinctiveCount = [...uniqueRoles].filter((role) => distinctiveRoles.has(role)).length;
-    if (uniqueRoles.size < thresholds.minMatches) continue;
-    if (distinctiveCount < thresholds.minDistinctive) continue;
+    const items = rows[i].items.filter((item) => item.text.trim().length > 0);
+    if (items.length < config.minColumns) continue;
 
-    let score = uniqueRoles.size * 10 + distinctiveCount * 3;
-    // Prefer rows with several short-cell header tokens over prose rows.
-    const shortCells = row.items.filter((item) => item.text.length <= 24).length;
-    score += shortCells;
-    if (score > bestScore) {
-      bestScore = score;
-      best = { index: i, row, roles };
-    }
+    const hints = countHintItems(items, config.hints);
+    if (hints < config.minHints) continue;
+    const otherHints = countHintItems(items, PARSER_CONFIG[otherId].hints);
+    if (hints <= otherHints) continue;
+
+    const dataCells = items.filter((item) => /\d/.test(item.text)).length;
+    const shortCells = items.filter((item) => item.text.length <= 24).length;
+    const score = hints * 10 + shortCells - dataCells * 20 - i * 0.1;
+    if (!best || score > best.score) best = { index: i, hints, score };
   }
 
   return best;
 }
 
 /**
- * Collect sorted column definitions from a header row.
- * @param {Array<{ y: number, items: TabulaTextNode[] }>} rows
- * @param {number} headerIndex
- * @param {Array<{ role: string, pattern: RegExp }>} patterns
+ * Derive a readable, unique column key from a header label.
+ * @param {'sap'|'tally'} parserId
+ * @param {string} label
+ * @param {Set<string>} used
+ * @returns {string}
  */
-function collectHeaderColumns(rows, headerIndex, patterns) {
-  const headerItems = rows[headerIndex].items;
+function columnKeyFor(parserId, label, used) {
+  const normalized = normalizeLabel(label);
+  let base = "";
+
+  if (parserId === "tally") {
+    const match = TALLY_KEY_ALIASES.find(([, aliases]) =>
+      aliases.some((alias) => labelMatches(normalized, alias))
+    );
+    base = match ? match[0] : normalized.replace(/ /g, "_");
+  } else if (normalized === "st") {
+    base = "st";
+  } else if (labelMatches(normalized, "amount") || labelMatches(normalized, "amt")) {
+    base = "amount";
+  } else {
+    base = normalized.replace(/ /g, "_");
+  }
+
+  if (!base) base = "col";
+  let key = base;
+  let suffix = 2;
+  while (used.has(key)) key = `${base}_${suffix++}`;
+  used.add(key);
+  return key;
+}
+
+/**
+ * Collect sorted column definitions from a header row.
+ * @param {TabulaTextNode[]} headerItems
+ * @param {'sap'|'tally'} parserId
+ * @returns {Array<TabulaParserColumn & { height: number }>}
+ */
+function buildHeaderColumns(headerItems, parserId) {
+  const used = new Set();
   return headerItems
     .filter((item) => item.text.trim().length > 0)
-    .map((item, idx) => ({
-      key: matchHeaderRole(item.text, patterns) || `col_${idx}`,
-      label: item.text.trim(),
-      x: item.x,
-      width: item.width,
-      height: item.height,
-    }))
+    .map((item) => {
+      const label = item.text.trim();
+      return {
+        key: columnKeyFor(parserId, label, used),
+        label,
+        x: item.x,
+        width: item.width,
+        height: item.height,
+      };
+    })
     .sort((a, b) => a.x - b.x);
 }
 
 /**
- * Build parser columns and Stream column dividers from the header row.
- * @param {Array<{ y: number, items: TabulaTextNode[] }>} rows
- * @param {number} headerIndex
- * @param {Array<{ role: string, pattern: RegExp }>} patterns
- * @returns {{ columns: TabulaParserColumn[], dividers: number[] }}
+ * Build Stream dividers from header x-positions.
+ * @param {Array<TabulaParserColumn & { height?: number }>} columns
+ * @returns {number[]}
  */
-function buildColumnsFromHeaderRow(rows, headerIndex, patterns) {
-  const rawColumns = collectHeaderColumns(rows, headerIndex, patterns);
-
+function buildHeaderDividers(columns) {
   /** @type {number[]} */
   const dividers = [];
-  for (let i = 1; i < rawColumns.length; i++) {
-    const prev = rawColumns[i - 1];
-    const cur = rawColumns[i];
+  for (let i = 1; i < columns.length; i++) {
+    const prev = columns[i - 1];
+    const cur = columns[i];
     const gap = cur.x - prev.x;
     if (gap <= 0) continue;
     const pad = Math.min(Math.max(1.5, (cur.height || 7) * 0.25), gap * 0.25);
@@ -330,46 +360,40 @@ function buildColumnsFromHeaderRow(rows, headerIndex, patterns) {
       dividers.push(divider);
     }
   }
-
-  return {
-    columns: rawColumns.map(({ key, label, x, width }) => ({ key, label, x, width })),
-    dividers,
-  };
+  return dividers;
 }
 
 /**
- * Derive column separators from whitespace gutters in the data rows below a
- * header. Tally exports right-align numbers and left/right-align labels
- * differently, so header-label x positions alone cut through data columns.
+ * Derive column separators from empty vertical gutters in the data rows below
+ * a header. Tally right-aligns numbers away from its header labels, so header
+ * x-positions alone cut through data columns.
  * @param {Array<{ y: number, items: TabulaTextNode[] }>} rows
  * @param {number} headerIndex
- * @param {Array<{ key: string, label: string, x: number, width: number }>} headerColumns
+ * @param {Array<TabulaParserColumn & { height?: number }>} headerColumns
  * @returns {number[]}
  */
 function deriveDataGutterDividers(rows, headerIndex, headerColumns) {
   if (headerColumns.length === 0) return [];
-  const firstHeaderX = headerColumns[0].x;
-  const lastHeader = headerColumns[headerColumns.length - 1];
-  const lastHeaderRight = lastHeader.x + Math.max(lastHeader.width, 10);
-  const tableMinX = Math.max(0, firstHeaderX - 80);
-  const tableMaxX = lastHeaderRight + 80;
+  const firstX = headerColumns[0].x;
+  const last = headerColumns[headerColumns.length - 1];
+  const lastRight = last.x + Math.max(last.width, 10);
+  const tableMinX = Math.max(0, firstX - 80);
+  const tableMaxX = lastRight + 80;
 
   const dataNodes = rows
     .slice(headerIndex + 1)
     .flatMap((row) => row.items)
     .filter((node) => {
       if (node.x < tableMinX || node.x > tableMaxX) return false;
-      if (/^continued\b/i.test(node.text)) return false;
-      return true;
+      return !normalizeLabel(node.text).startsWith("continued");
     });
-
   if (dataNodes.length === 0) return [];
 
   let minX = Infinity;
   let maxX = -Infinity;
   for (const node of dataNodes) {
-    if (node.x < minX) minX = node.x;
-    if (node.x + node.width > maxX) maxX = node.x + node.width;
+    minX = Math.min(minX, node.x);
+    maxX = Math.max(maxX, node.x + node.width);
   }
   const span = Math.ceil(maxX - minX);
   if (!Number.isFinite(span) || span <= 0) return [];
@@ -394,8 +418,7 @@ function deriveDataGutterDividers(rows, headerIndex, headerColumns) {
       }
     } else if (inGap) {
       inGap = false;
-      const gapWidth = i - gapStart;
-      if (gapWidth >= minGutter && gapStart > 2 && i < span - 2) {
+      if (i - gapStart >= minGutter && gapStart > 2 && i < span - 2) {
         dividers.push(minX + (gapStart + i) / 2);
       }
     }
@@ -404,58 +427,56 @@ function deriveDataGutterDividers(rows, headerIndex, headerColumns) {
 }
 
 /**
+ * True for a standalone Dr / Cr indicator cell.
+ * @param {string} text
+ * @returns {boolean}
+ */
+function isDrCrToken(text) {
+  const label = normalizeLabel(text);
+  return label === "dr" || label === "cr";
+}
+
+/**
  * Build Tally columns/dividers from data gutters, adding an unlabeled Dr/Cr
  * column when Tally prints a Dr/Cr indicator between Date and Particulars.
  * @param {Array<{ y: number, items: TabulaTextNode[] }>} rows
  * @param {number} headerIndex
- * @param {Array<{ key: string, label: string, x: number, width: number, height?: number }>} headerColumns
+ * @param {Array<TabulaParserColumn & { height?: number }>} headerColumns
  * @returns {{ columns: TabulaParserColumn[], dividers: number[] }}
  */
 function buildTallyColumnsAndDividers(rows, headerIndex, headerColumns) {
-  const gutters = deriveDataGutterDividers(rows, headerIndex, headerColumns);
-  const dateHeader = headerColumns.find((c) => c.key === "date");
-  const particularsHeader = headerColumns.find((c) => c.key === "particulars");
-  const hasHeaderDrcr = headerColumns.some((c) => c.key === "drcr");
+  const dividers = deriveDataGutterDividers(rows, headerIndex, headerColumns);
+  const hasDrcrHeader = headerColumns.some((column) => column.key === "drcr");
+  const dateHeader = headerColumns.find((column) => column.key === "date");
+  const particularsHeader = headerColumns.find((column) => column.key === "particulars");
+  const firstX = headerColumns[0]?.x ?? 0;
+  const last = headerColumns[headerColumns.length - 1];
+  const lastRight = last ? last.x + Math.max(last.width, 10) : firstX;
+  const leftLimit = particularsHeader
+    ? particularsHeader.x + 3
+    : firstX + Math.max(40, (lastRight - firstX) * 0.35);
+  const rightLimit = dateHeader ? dateHeader.x - 40 : firstX - 40;
 
   const drcrNodes = rows
     .slice(headerIndex + 1)
     .flatMap((row) => row.items)
-    .filter((item) => /^(dr|cr)\.?$/i.test(item.text.trim()))
-    .filter((item) => {
-      if (dateHeader && particularsHeader) {
-        return item.x >= dateHeader.x - 40 && item.x <= particularsHeader.x + 3;
-      }
-      if (particularsHeader) return item.x <= particularsHeader.x + 3;
-      return false;
-    });
+    .filter((item) => item.x >= rightLimit && item.x <= leftLimit && isDrCrToken(item.text));
 
   let drcrColumn = null;
-  /** @type {number[]} */
-  const dividers = [...gutters];
+  if (!hasDrcrHeader && drcrNodes.length > 0) {
+    const minDrX = Math.min(...drcrNodes.map((node) => node.x));
+    const maxDrX = Math.max(...drcrNodes.map((node) => node.x + node.width));
 
-  if (!hasHeaderDrcr && drcrNodes.length > 0) {
-    const minDrX = Math.min(...drcrNodes.map((n) => n.x));
-    const maxDrX = Math.max(...drcrNodes.map((n) => n.x + n.width));
-
-    // Drop spurious gutters inside the indicator column (e.g. between "Cr" at
-    // x=88 and "Cr" at x=102 in different rows).
+    // Remove gutters that fall inside the narrow Dr/Cr indicator column.
     for (let i = dividers.length - 1; i >= 0; i--) {
       if (dividers[i] >= minDrX - 0.5 && dividers[i] <= maxDrX + 1.5) {
         dividers.splice(i, 1);
       }
     }
-
-    // Place the split before the indicator token, close to it but left of the
-    // date text midpoints (dates are wider/right-aligned in Tally exports).
-    const before = minDrX - 4;
-    dividers.push(before);
-
-    // Ensure a divider exists after the indicator column.
-    const hasAfter = dividers.some((d) => d > maxDrX && d <= maxDrX + 15);
-    if (!hasAfter) {
+    dividers.push(minDrX - 4);
+    if (!dividers.some((d) => d > maxDrX && d <= maxDrX + 15)) {
       dividers.push(maxDrX + 2.5);
     }
-
     drcrColumn = {
       key: "drcr",
       label: "Dr/Cr",
@@ -468,9 +489,7 @@ function buildTallyColumnsAndDividers(rows, headerIndex, headerColumns) {
     .sort((a, b) => a - b)
     .filter((d, idx, arr) => idx === 0 || d - arr[idx - 1] > 2.5);
 
-  const columns = [
-    ...headerColumns.map(({ key, label, x, width }) => ({ key, label, x, width })),
-  ];
+  const columns = headerColumns.map(({ key, label, x, width }) => ({ key, label, x, width }));
   if (drcrColumn) columns.push(drcrColumn);
   columns.sort((a, b) => a.x - b.x);
 
@@ -478,8 +497,7 @@ function buildTallyColumnsAndDividers(rows, headerIndex, headerColumns) {
 }
 
 /**
- * Determine the y-range of table rows below the header.
- * Stops before page footers and ignores rows that fall outside the column span.
+ * Find the vertical extent of rows below the header, ignoring page footers.
  * @param {Array<{ y: number, items: TabulaTextNode[] }>} rows
  * @param {number} headerIndex
  * @param {TabulaParserColumn[]} columns
@@ -492,7 +510,7 @@ function findTableDataVerticalRange(rows, headerIndex, columns) {
   const firstX = columns[0].x;
   const lastCol = columns[columns.length - 1];
   const lastX = lastCol.x + Math.max(lastCol.width, 20);
-  const footerRx = /^(page\s*\d+(\s*of\s*\d+)?|generated\s+on|printed\s+on|report\s+date|continued\b)/i;
+  const footerPrefixes = ["page ", "generated on", "printed on", "report date", "continued"];
 
   let firstDataY = null;
   let lastDataY = null;
@@ -505,8 +523,8 @@ function findTableDataVerticalRange(rows, headerIndex, columns) {
       return midX >= firstX - 15 && midX <= lastX + 40;
     });
     if (!inTable) continue;
-    const rowText = row.items.map((item) => item.text).join(" ").trim();
-    if (footerRx.test(rowText)) continue;
+    const rowText = normalizeLabel(row.items.map((item) => item.text).join(" "));
+    if (footerPrefixes.some((prefix) => rowText.startsWith(prefix))) continue;
     if (firstDataY === null) firstDataY = row.y;
     lastDataY = row.y;
     dataRowCount += 1;
@@ -520,8 +538,7 @@ function findTableDataVerticalRange(rows, headerIndex, columns) {
 }
 
 /**
- * Assemble a layout result with a crop area extending from the header top to
- * the last table row.
+ * Assemble a layout result with a crop area from header top to last table row.
  * @param {Object} params
  * @param {string} params.parserId
  * @param {string} params.label
@@ -554,10 +571,8 @@ function buildLayout(params) {
       ? pageSize.height
       : Math.max(headerTop, range.firstDataY) + 12;
 
-  const topMargin = 2.5;
-  const bottomMargin = 4;
-  const y2 = Math.min(pageHeight, headerTop + topMargin);
-  const y1 = Math.max(0, Math.min(range.lastDataY, headerRow.y) - bottomMargin);
+  const y2 = Math.min(pageHeight, headerTop + 2.5);
+  const y1 = Math.max(0, Math.min(range.lastDataY, headerRow.y) - 4);
 
   return {
     parserId,
@@ -576,54 +591,75 @@ function buildLayout(params) {
 }
 
 /**
+ * Shared advanced settings for built-in ledger presets.
+ * @param {'sap'|'tally'} parserId
+ */
+function buildAdvancedSettings(parserId) {
+  return {
+    yTolerance: 4,
+    minGutterWidth: 3,
+    detectRowBands: parserId === "tally",
+    mergeWrappedRows: true,
+    rowAnchorPattern: DATE_ANCHOR_PATTERN,
+    rowAnchorCol: "auto",
+    narrationCol: "auto",
+    pruneEmptyCols: true,
+    pruneEmptyRows: true,
+    detectHeader: true,
+    ignorePageHeading: parserId === "tally",
+    headerMatchPattern: "",
+    headerRowIndex: 0,
+  };
+}
+
+/**
+ * Detect a layout for a built-in ledger preset.
+ * @param {'sap'|'tally'} parserId
+ * @param {TabulaTextItem[]} items
+ * @param {{ width?: number, height?: number }} pageSize
+ * @returns {TabulaParserLayout | null}
+ */
+function detectLedgerLayout(parserId, items, pageSize) {
+  const config = PARSER_CONFIG[parserId];
+  if (!config) return null;
+
+  const nodes = normalizeParserTextItems(items);
+  if (nodes.length === 0) return null;
+  const rows = groupNodesIntoRows(nodes, 3);
+  const header = findHeaderRow(rows, parserId);
+  if (!header) return null;
+
+  const headerColumns = buildHeaderColumns(rows[header.index].items, parserId);
+  let columns = headerColumns.map(({ key, label, x, width }) => ({ key, label, x, width }));
+  let dividers = buildHeaderDividers(headerColumns);
+
+  if (parserId === "tally") {
+    const tally = buildTallyColumnsAndDividers(rows, header.index, headerColumns);
+    columns = tally.columns;
+    dividers = tally.dividers;
+  }
+  if (columns.length < 3 || dividers.length < 2) return null;
+
+  return buildLayout({
+    parserId,
+    label: TABULA_PARSERS[parserId].label,
+    rows,
+    headerIndex: header.index,
+    columns,
+    dividers,
+    pageSize,
+    advanced: buildAdvancedSettings(parserId),
+  });
+}
+
+/**
  * Detect an SAP ALV/FBL1N ledger layout from PDF.js text items.
  * @param {TabulaTextItem[]} items
  * @param {{ width?: number, height?: number }} [pageSize]
  * @returns {TabulaParserLayout | null}
  */
 export function detectSapLedgerLayout(items, pageSize = {}) {
-  const nodes = normalizeParserTextItems(items);
-  if (nodes.length === 0) return null;
-  const rows = groupNodesIntoRows(nodes, 3);
-  const header = findHeaderRow(rows, SAP_HEADER_PATTERNS, SAP_DISTINCTIVE_ROLES, {
-    minMatches: 4,
-    minDistinctive: 2,
-  });
-  if (!header) return null;
-
-  const { columns, dividers } = buildColumnsFromHeaderRow(
-    rows,
-    header.index,
-    SAP_HEADER_PATTERNS
-  );
-  if (columns.length < 3 || dividers.length < 2) return null;
-
-  const advanced = {
-    yTolerance: 4,
-    minGutterWidth: 3,
-    detectRowBands: false,
-    mergeWrappedRows: true,
-    rowAnchorPattern: SAP_ANCHOR_PATTERN,
-    rowAnchorCol: "auto",
-    narrationCol: "auto",
-    pruneEmptyCols: true,
-    pruneEmptyRows: true,
-    detectHeader: true,
-    ignorePageHeading: false,
-    headerMatchPattern: "(DocumentNo|Document\\s*No|Pstng\\s*Date|Doc\\.?\\s*Date|Local\\s*Crcy|OffsetAc)",
-    headerRowIndex: 0,
-  };
-
-  return buildLayout({
-    parserId: "sap",
-    label: TABULA_PARSERS.sap.label,
-    rows,
-    headerIndex: header.index,
-    columns,
-    dividers,
-    pageSize,
-    advanced,
-  });
+  return detectLedgerLayout("sap", items, pageSize);
 }
 
 /**
@@ -633,56 +669,7 @@ export function detectSapLedgerLayout(items, pageSize = {}) {
  * @returns {TabulaParserLayout | null}
  */
 export function detectTallyLedgerLayout(items, pageSize = {}) {
-  const nodes = normalizeParserTextItems(items);
-  if (nodes.length === 0) return null;
-  const rows = groupNodesIntoRows(nodes, 3);
-  const header = findHeaderRow(rows, TALLY_HEADER_PATTERNS, TALLY_DISTINCTIVE_ROLES, {
-    minMatches: 3,
-    minDistinctive: 2,
-  });
-  if (!header) return null;
-
-  // Guard against SAP layouts being mistaken for Tally tables.
-  const roles = header.roles || [];
-  const hasSapMarker = roles.includes("documentNo") && roles.includes("amount");
-  if (hasSapMarker && !roles.includes("particulars") && !roles.includes("debit")) {
-    return null;
-  }
-
-  const headerColumns = collectHeaderColumns(rows, header.index, TALLY_HEADER_PATTERNS);
-  const { columns, dividers } = buildTallyColumnsAndDividers(
-    rows,
-    header.index,
-    headerColumns
-  );
-  if (columns.length < 3 || dividers.length < 2) return null;
-
-  const advanced = {
-    yTolerance: 4,
-    minGutterWidth: 3,
-    detectRowBands: true,
-    mergeWrappedRows: true,
-    rowAnchorPattern: TALLY_ANCHOR_PATTERN,
-    rowAnchorCol: "auto",
-    narrationCol: "auto",
-    pruneEmptyCols: true,
-    pruneEmptyRows: true,
-    detectHeader: true,
-    ignorePageHeading: true,
-    headerMatchPattern: "(Particulars|Narration|Description|Vch\\.?\\s*Type|Voucher\\s*Type|Debit|Credit|Date)",
-    headerRowIndex: "auto",
-  };
-
-  return buildLayout({
-    parserId: "tally",
-    label: TABULA_PARSERS.tally.label,
-    rows,
-    headerIndex: header.index,
-    columns,
-    dividers,
-    pageSize,
-    advanced,
-  });
+  return detectLedgerLayout("tally", items, pageSize);
 }
 
 /**
@@ -693,50 +680,42 @@ export function detectTallyLedgerLayout(items, pageSize = {}) {
  * @returns {TabulaParserLayout | null}
  */
 export function detectBuiltinParserLayout(parserId, items, pageSize = {}) {
-  if (parserId === "sap") return detectSapLedgerLayout(items, pageSize);
-  if (parserId === "tally") return detectTallyLedgerLayout(items, pageSize);
-  return null;
+  if (parserId !== "sap" && parserId !== "tally") return null;
+  return detectLedgerLayout(parserId, items, pageSize);
 }
 
 /**
  * Normalize a monetary cell while preserving decimal places.
  * Handles trailing minus (SAP ALV), parentheses, currency symbols, commas,
- * and European-style spaces. Leaves Dr/Cr suffixes and non-numeric text intact.
+ * and spaces. Leaves Dr/Cr suffixes and non-numeric text intact.
  * @param {any} raw
  * @returns {string}
  */
 export function normalizeParserMoneyCell(raw) {
   const original = String(raw ?? "").trim();
-  if (!original) return "";
-  if (/\b(?:dr|cr)\.?$/i.test(original)) return original;
+  if (!original || DR_CR_SUFFIX.test(original)) return original;
 
-  let s = original;
+  let value = original;
   let negative = false;
 
-  if (s.endsWith("-")) {
-    negative = true;
-    s = s.slice(0, -1).trim();
-  } else if (s.endsWith("+")) {
-    s = s.slice(0, -1).trim();
+  const trailing = value.slice(-1);
+  if (trailing === "-" || trailing === "+") {
+    negative = trailing === "-";
+    value = value.slice(0, -1).trim();
   }
-
-  if (s.startsWith("-")) {
+  if (value.startsWith("-") || value.startsWith("+")) {
+    negative = negative !== (value[0] === "-");
+    value = value.slice(1).trim();
+  }
+  if (value.startsWith("(") && value.endsWith(")")) {
     negative = !negative;
-    s = s.slice(1).trim();
-  } else if (s.startsWith("+")) {
-    s = s.slice(1).trim();
+    value = value.slice(1, -1).trim();
   }
 
-  if (/^\(.*\)$/.test(s)) {
-    negative = !negative;
-    s = s.slice(1, -1).trim();
-  }
-
-  s = s.replace(/[₹$€£]/g, "").replace(/,/g, "").replace(/\s+/g, "");
-  if (!/^\d+(?:\.\d+)?$/.test(s)) return original;
-
-  if (/^0(?:\.0+)?$/.test(s)) negative = false;
-  return `${negative ? "-" : ""}${s}`;
+  value = value.replace(CURRENCY_AND_SEPARATORS, "");
+  if (!MONEY_VALUE.test(value)) return original;
+  if (ZERO_VALUE.test(value)) negative = false;
+  return `${negative ? "-" : ""}${value}`;
 }
 
 /**
@@ -761,35 +740,21 @@ function isRepeatedHeaderRow(row, header) {
 }
 
 /**
- * Find amount column indices for parser cleanup.
- * @param {string[]} headerRow
- * @param {string} parserId
- * @returns {number[]}
+ * Check whether a Tally cell is a repeated page-break / carry-forward label.
+ * @param {string} text
+ * @returns {boolean}
  */
-function findAmountColumns(headerRow, parserId) {
-  const cols = [];
-  for (let i = 0; i < headerRow.length; i++) {
-    const label = normalizeLabel(headerRow[i]);
-    if (!label) continue;
-    if (parserId === "sap") {
-      if (/(local\s*crcy\s*amt|amount\s*in\s*local\s*curr?ency|^amount$|^amt$)/.test(label)) {
-        cols.push(i);
-      }
-    } else if (parserId === "tally") {
-      if (/^(debit|credit|balance|amount|amt)\b/.test(label)) {
-        cols.push(i);
-      }
-    }
-  }
-  return cols;
+function isTallyPageBreakCell(text) {
+  const label = normalizeLabel(text);
+  return TALLY_SKIP_PREFIXES.some((prefix) => label.startsWith(prefix));
 }
 
 /**
- * Apply parser-specific cleanup to an extracted matrix:
+ * Apply parser cleanup to an extracted matrix:
  * - trims all cells
  * - drops empty rows, repeated header rows and Tally page-break artifacts
  * - labels Tally's unlabeled Dr/Cr header column
- * - normalizes amount cells (e.g. SAP trailing minus / Indian grouping)
+ * - normalizes monetary cells (SAP trailing minus / Indian grouping)
  *
  * @param {string | null | undefined} parserId
  * @param {string[][]} matrix
@@ -805,46 +770,32 @@ export function cleanupMatrixForParser(parserId, matrix) {
     (row || []).map((cell) => String(cell ?? "").trim())
   );
   const header = [...(trimmed[0] || [])];
+  const isTally = parserId === "tally";
 
-  // Tally prints an unlabeled Dr/Cr indicator column between Date and
-  // Particulars. Label it in the header so downstream tools can identify it.
-  if (parserId === "tally") {
+  if (isTally) {
     for (let col = 0; col < header.length; col++) {
       if (header[col]) continue;
       const values = trimmed
         .slice(1)
         .map((row) => (row[col] || "").trim())
         .filter(Boolean);
-      if (values.length > 0 && values.every((v) => /^(dr|cr)\.?$/i.test(v))) {
-        header[col] = "Dr/Cr";
-      }
+      if (values.length > 0 && values.every(isDrCrToken)) header[col] = "Dr/Cr";
     }
   }
-
-  const amountCols = findAmountColumns(header, parserId);
-  const isTally = parserId === "tally";
 
   /** @type {string[][]} */
   const cleaned = [];
   for (let r = 0; r < trimmed.length; r++) {
     const row = trimmed[r];
     if (row.every((cell) => cell.length === 0)) continue;
+    if (r > 0 && isTally && row.some(isTallyPageBreakCell)) continue;
     if (r > 0 && isRepeatedHeaderRow(row, header)) continue;
 
-    if (r > 0 && isTally) {
-      if (row.some((cell) => /^continued\b/i.test(cell))) continue;
-      if (row.some((cell) => /^(carried\s+over|brought\s+forward|balance\s*(c\/f|b\/f))$/i.test(cell))) {
-        continue;
-      }
+    if (r === 0) {
+      cleaned.push([...header]);
+    } else {
+      cleaned.push(row.map((cell) => normalizeParserMoneyCell(cell)));
     }
-
-    const nextRow = r === 0 ? [...header] : [...row];
-    for (const col of amountCols) {
-      if (col < nextRow.length) {
-        nextRow[col] = normalizeParserMoneyCell(nextRow[col]);
-      }
-    }
-    cleaned.push(nextRow);
   }
 
   return cleaned;
