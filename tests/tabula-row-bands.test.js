@@ -5,7 +5,7 @@ import {
   extractFilledRectsFromOpList,
   detectRowBackgroundBands,
   groupTextNodesWithRowBands,
-} from "../pages/tabula-row-bands.js";
+} from "../pages/tabula-utils.js";
 
 const MOCK_OPS = {
   save: 10,

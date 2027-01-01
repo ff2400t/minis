@@ -1,6 +1,6 @@
 # Tabula Table Extractor — Writing Custom Extractors
 
-A developer guide to the pure extraction utilities bundled with `pages/tabula-table-extractor`. It covers `pages/tabula-utils.js` (crop templates, anchor detection, continuation-row merging) and `pages/tabula-row-bands.js` (background-band detection, text clustering). These modules have **no DOM dependencies**, so you can import them directly into your own scripts, unit-test them in Node, or reuse them outside the Tabula app.
+A developer guide to the extraction utilities bundled with `pages/tabula-table-extractor`. It covers `pages/tabula-utils.js` (crop templates, anchor detection, continuation-row merging, background-band detection, text clustering, and the canvas viewport controller) and `pages/tabula-parsers.js` (SAP/Tally layout presets). The parsing/matrix helpers have **no DOM dependencies**, so you can import them directly into your own scripts, unit-test them in Node, or reuse them outside the Tabula app.
 
 ---
 
@@ -8,9 +8,8 @@ A developer guide to the pure extraction utilities bundled with `pages/tabula-ta
 
 | Module | Purpose | Key Exports |
 |---|---|---|
-| `pages/tabula-utils.js` | Crop/cut template config, JSON serialization/validation, anchor-pattern detection, multi-line continuation-row merging | `buildTabulaTemplateConfig`, `parseTabulaTemplateConfig`, `isValidCropArea`, `mergeContinuationRows` |
+| `pages/tabula-utils.js` | Crop/cut templates, continuation-row merging, PDF graphics/row-band detection, text clustering, and viewport crop/cut controller | `buildTabulaTemplateConfig`, `parseTabulaTemplateConfig`, `isValidCropArea`, `mergeContinuationRows`, `normalizePdfFillColor`, `isNearWhite`, `colorsMatch`, `extractFilledRectsFromOpList`, `detectRowBackgroundBands`, `clusterRowsByYTolerance`, `groupTextNodesWithRowBands`, `createViewportController` |
 | `pages/tabula-parsers.js` | Built-in layout detection for SAP FBL1N/ALV and Tally ledger exports (crop/cut derivation, amount normalization, header/row cleanup) | `detectBuiltinParserLayout`, `detectSapLedgerLayout`, `detectTallyLedgerLayout`, `cleanupMatrixForParser`, `normalizeParserMoneyCell`, `TABULA_PARSERS`, `TABULA_PARSER_OPTIONS` |
-| `pages/tabula-row-bands.js` | Extract filled rectangles from PDF.js operator lists, detect zebra-row backgrounds, cluster/group text nodes into rows | `normalizePdfFillColor`, `isNearWhite`, `colorsMatch`, `extractFilledRectsFromOpList`, `detectRowBackgroundBands`, `clusterRowsByYTolerance`, `groupTextNodesWithRowBands` |
 
 ---
 
@@ -130,14 +129,14 @@ mergeContinuationRows(matrix, {
 
 ---
 
-## 3. tabula-row-bands.js — PDF Graphics & Row Bands
+## 3. tabula-utils.js — PDF Graphics & Row Bands
 
 These functions operate on **PDF.js operator lists** (`page.getOperatorList()`), which is how Tabula inspects the vector graphics of a page without rendering to canvas.
 
 ### 3.1 Normalizing fill colors
 
 ```js
-import { normalizePdfFillColor, isNearWhite, colorsMatch } from "./tabula-row-bands.js";
+import { normalizePdfFillColor, isNearWhite, colorsMatch } from "./tabula-utils.js";
 
 // rgb() string -> [255, 0, 0]
 normalizePdfFillColor(OPS.setFillRGBColor, ["rgb(255,0,0)"], OPS);
@@ -155,7 +154,7 @@ colorsMatch([255, 0, 0], [255, 5, 3]); // true (within default tolerance 10)
 ### 3.2 Extracting filled rectangles from operator lists
 
 ```js
-import { extractFilledRectsFromOpList } from "./tabula-row-bands.js";
+import { extractFilledRectsFromOpList } from "./tabula-utils.js";
 
 const opList = await page.getOperatorList();
 const rects = extractFilledRectsFromOpList(opList, pdfjsLib.OPS, {
@@ -185,7 +184,7 @@ Only rectangles that are actually **filled** (via `fill`, `eoFill`, `fillStroke`
 ### 3.3 Detecting alternating row background bands
 
 ```js
-import { detectRowBackgroundBands } from "./tabula-row-bands.js";
+import { detectRowBackgroundBands } from "./tabula-utils.js";
 
 const bands = detectRowBackgroundBands(rects, area, {
   minRowHeight: 8,
@@ -213,7 +212,7 @@ The detector merges per-cell shaded rectangles into full-width row bands, then i
 PDF.js text content items (`page.getTextContent().items`) are individual text runs with `{ str, dir, transform, width, height }`.
 
 ```js
-import { clusterRowsByYTolerance, groupTextNodesWithRowBands } from "./tabula-row-bands.js";
+import { clusterRowsByYTolerance, groupTextNodesWithRowBands } from "./tabula-utils.js";
 
 const textContent = await page.getTextContent();
 // Normalize into { text, x, y, width, height } top-to-bottom
@@ -243,7 +242,7 @@ import {
   extractFilledRectsFromOpList,
   detectRowBackgroundBands,
   groupTextNodesWithRowBands,
-} from "./tabula-row-bands.js";
+} from "./tabula-utils.js";
 import { mergeContinuationRows } from "./tabula-utils.js";
 
 async function extractMyTable(pdfDoc, pageNumber = 1, cropArea) {

@@ -52,8 +52,8 @@ import {
   extractFilledRectsFromOpList,
   detectRowBackgroundBands,
   groupTextNodesWithRowBands,
-} from "./tabula-row-bands.js";
-import { mergeContinuationRows } from "./tabula-utils.js";
+  mergeContinuationRows,
+} from "./tabula-utils.js";
 import { matrixToCsv, matrixToTsv } from "/utils/table-utils.js";
 
 // ---------------------------------------------------------------------------

@@ -37,13 +37,11 @@ import {
   iconFileSpreadsheet,
   iconSave,
 } from "/components/icons.js";
-import { createViewportController } from "./tabula-viewport-controller.js";
 import {
+  createViewportController,
   extractFilledRectsFromOpList,
   detectRowBackgroundBands,
   groupTextNodesWithRowBands,
-} from "./tabula-row-bands.js";
-import {
   buildTabulaTemplateConfig,
   parseTabulaTemplateConfig,
   mergeContinuationRows,

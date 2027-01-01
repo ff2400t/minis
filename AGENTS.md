@@ -55,7 +55,7 @@ All AI agents and contributors must follow the architectural patterns, styling c
 │   ├── onnx-table-engine.test.js # ONNX table engine unit tests
 │   ├── pdf-extractor-utils.test.js # PDF extraction grouping/export/parser helper tests
 │   ├── table-utils.test.js       # Shared table-utils tests
-│   ├── tabula-row-bands.test.js  # Row background band detection tests
+│   ├── tabula-row-bands.test.js  # Row background band detection tests (tabula-utils.js)
 │   ├── tabula-utils.test.js      # Tabula template/sheet/continuation row tests
 │   ├── test.json                 # Test fixtures & expected outputs
 │   └── xlsx-utils.test.js        # Excel export & coercion tests (uses loader.mjs)
@@ -343,7 +343,7 @@ node --experimental-loader tests/loader.mjs --test tests/xlsx-utils.test.js
 | `tests/onnx-table-engine.test.js` | `pages/onnx-table-engine.js` | Escaping, number parsing, reading order, CER, table building |
 | `tests/pdf-extractor-utils.test.js` | `pages/pdf-extractor-utils.js` | Grouping, export matrices, metadata display, view prefs, parser config, one-shot parsing |
 | `tests/table-utils.test.js` | `pages/utils/table-utils.js` | Extension stripping, sheet names, CSV/TSV, `runSequential` |
-| `tests/tabula-row-bands.test.js` | `pages/tabula-row-bands.js` | PDF fill color normalization & row background band detection |
+| `tests/tabula-row-bands.test.js` | `pages/tabula-utils.js` | PDF fill color normalization & row background band detection |
 | `tests/tabula-utils.test.js` | `pages/tabula-utils.js` | Sheet names, template JSON build/parse, continuation rows |
 | `tests/xlsx-utils.test.js` | `pages/utils/xlsx-utils.js` | Excel export & cell coercion (requires `--experimental-loader tests/loader.mjs`) |
 
