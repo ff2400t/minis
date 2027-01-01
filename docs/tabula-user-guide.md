@@ -26,6 +26,22 @@ A simple guide to extracting tables from PDFs and scanned images into Excel or C
 
 ---
 
+## 2.1 Built-in Ledger Parsers (SAP / Tally)
+
+For common accounting exports you can skip manual cut setup:
+
+1. Open the PDF, then choose **Parser** in the toolbar (or inside **Extraction Options** in the utility panel).
+2. Pick **SAP Ledger (FBL1N / FAGLL03)** or **Tally Ledger**.
+3. Tabula detects the table header, switches to **Stream** mode, fits the crop box, and places column dividers automatically.
+   - **SAP Ledger:** detects `St`, `G/L Acc`, `DocumentNo`, `Doc. Date`, `Pstng Date`, `Local Crcy Amt`, `Text`, `Reference`, `OffsetAc`, etc., and normalizes trailing-minus amounts (`1,234.56-` → `-1234.56`).
+   - **Tally Ledger:** detects `Date`, `Particulars`, `Vch Type`, `Vch No.`, `Debit`, `Credit`, adds an unlabeled `Dr/Cr` column when present, and drops repeated headers/page-break rows.
+4. Use **File** scope to apply the parser across all pages (each page is detected independently).
+5. Selecting **None** disables the preset; editing a crop box or column cut manually also switches back to generic extraction.
+
+> **Note:** Built-in parsers work on text-based PDFs. For scanned ledgers, run **OCR** first.
+
+---
+
 ## 3. Selecting the Table Area (Crop Box)
 
 - **Auto Crop** automatically wraps a box around the detected text area on the page.

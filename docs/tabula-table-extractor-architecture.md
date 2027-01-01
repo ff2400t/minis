@@ -8,6 +8,7 @@ A brief guide to how `tabula-table-extractor` works under the hood (100% client-
 - **`pages/tabula-table-extractor.js`**: Main application controller, state store, PDF/OCR rendering, Lattice/Stream extraction engines, interactive overlay handlers, batch queue, and `lit-html` UI components.
 - **`pages/tabula-row-bands.js`**: Pure helpers (`extractFilledRectsFromOpList`, `detectRowBackgroundBands`, `groupTextNodesWithRowBands`) for detecting zebra/alternating row background fills in Stream mode.
 - **`pages/tabula-utils.js`**: Pure helpers (`sanitizeSheetName`, `buildTabulaTemplateConfig`, `parseTabulaTemplateConfig`) for Excel worksheet naming and portable JSON crop/cut templates.
+- **`pages/tabula-parsers.js`**: Pure built-in layout parsers for SAP FBL1N/ALV and Tally ledger exports (`detectBuiltinParserLayout`, `cleanupMatrixForParser`). Derives crop boxes, column dividers and amount/row cleanup without DOM or PDF.js dependencies.
 
 ## 2. State Management & Rendering
 

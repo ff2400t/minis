@@ -9,6 +9,7 @@ A developer guide to the pure extraction utilities bundled with `pages/tabula-ta
 | Module | Purpose | Key Exports |
 |---|---|---|
 | `pages/tabula-utils.js` | Crop/cut template config, JSON serialization/validation, anchor-pattern detection, multi-line continuation-row merging | `buildTabulaTemplateConfig`, `parseTabulaTemplateConfig`, `isValidCropArea`, `mergeContinuationRows` |
+| `pages/tabula-parsers.js` | Built-in layout detection for SAP FBL1N/ALV and Tally ledger exports (crop/cut derivation, amount normalization, header/row cleanup) | `detectBuiltinParserLayout`, `detectSapLedgerLayout`, `detectTallyLedgerLayout`, `cleanupMatrixForParser`, `normalizeParserMoneyCell`, `TABULA_PARSERS`, `TABULA_PARSER_OPTIONS` |
 | `pages/tabula-row-bands.js` | Extract filled rectangles from PDF.js operator lists, detect zebra-row backgrounds, cluster/group text nodes into rows | `normalizePdfFillColor`, `isNearWhite`, `colorsMatch`, `extractFilledRectsFromOpList`, `detectRowBackgroundBands`, `clusterRowsByYTolerance`, `groupTextNodesWithRowBands` |
 
 ---
