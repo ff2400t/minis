@@ -134,8 +134,6 @@ const initialState = {
   builtinParser: null, // null | 'auto' | 'sap' | 'tally'
   autoMode: true,
   pruneEmptyCols: initialAdvanced.pruneEmptyCols,
-  detectRowBands: initialAdvanced.detectRowBands ?? true,
-  mergeWrappedRows: initialAdvanced.mergeWrappedRows ?? true,
   showBounds: true,
   yTolerance: initialAdvanced.yTolerance,
   advanced: initialAdvanced,
@@ -201,20 +199,6 @@ function appReducer(state, action) {
         advanced: { ...state.advanced, pruneEmptyCols: action.payload }
       };
 
-    case 'SET_DETECT_ROW_BANDS':
-      return {
-        ...state,
-        detectRowBands: action.payload,
-        advanced: { ...state.advanced, detectRowBands: action.payload }
-      };
-
-    case 'SET_MERGE_WRAPPED_ROWS':
-      return {
-        ...state,
-        mergeWrappedRows: action.payload,
-        advanced: { ...state.advanced, mergeWrappedRows: action.payload }
-      };
-
     case 'SET_SHOW_BOUNDS':
       return { ...state, showBounds: action.payload };
 
@@ -233,8 +217,6 @@ function appReducer(state, action) {
         advanced: nextAdv,
         yTolerance: nextAdv.yTolerance ?? state.yTolerance,
         pruneEmptyCols: nextAdv.pruneEmptyCols ?? state.pruneEmptyCols,
-        detectRowBands: nextAdv.detectRowBands ?? state.detectRowBands,
-        mergeWrappedRows: nextAdv.mergeWrappedRows ?? state.mergeWrappedRows
       };
     }
 
@@ -341,6 +323,8 @@ let streamRowBands = [];
 let latticeResult = null;
 let pageDataCache = new Map(); // { pageNum -> { textItems, opList, rowBands, rowBandsKey } }
 let extractionSeq = 0;
+let extractionDebounceTimer = null;
+const EXTRACTION_DEBOUNCE_MS = 150;
 
 function clearPageDataCache(pageNum = null) {
   if (pageNum === null) {
@@ -367,7 +351,7 @@ async function getCachedPageOpList(page, pageNum = null) {
 async function detectPageRowBands(page, area = null, pageNum = null) {
   const s = store.getState();
   const adv = s.advanced || DEFAULT_ADVANCED;
-  if (s.detectRowBands === false || adv.detectRowBands === false) return [];
+  if (adv.detectRowBands === false) return [];
   const minBandHeight = Math.max(4, adv.maxBorderThickness ?? 8);
   const minRowHeight = Math.max(2, adv.minRowHeight ?? 8);
   const areaKey = area ? `${Math.round(area.y1)}:${Math.round(area.y2)}` : 'full';
@@ -1057,7 +1041,7 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
     currentPage = 1,
     yTolerance = 6,
     pruneEmptyCols = true,
-    detectRowBands = true,
+    detectRowBands = s.advanced.detectRowBands ?? true,
     getCropForPage,
     getCutsForPage,
     cachedPageItems = null,
@@ -1135,7 +1119,7 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
       lastLatticeResult = res;
       if (res.error || !res.matrix || res.matrix.length === 0) {
         // Lattice failed - try Stream mode as fallback
-        const rowBands = detectRowBands ? await detectPageRowBands(page, pageCrop, cachePageNum) : [];
+        const rowBands = (s.advanced.detectRowBands ?? true) ? await detectPageRowBands(page, pageCrop, cachePageNum) : [];
         lastStreamRowBands = rowBands;
         const streamRes = parseTabulaStream(items, yTolerance, pageCrop, userCuts, rowBands);
         pMatrix = streamRes.matrix || [];
@@ -1147,7 +1131,7 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
         pMatrix = res.matrix || [];
       }
     } else {
-      const rowBands = (ocrActive || !detectRowBands) ? [] : await detectPageRowBands(page, pageCrop, cachePageNum);
+      const rowBands = (ocrActive || !(s.advanced.detectRowBands ?? true)) ? [] : await detectPageRowBands(page, pageCrop, cachePageNum);
       lastStreamRowBands = rowBands;
       const res = parseTabulaStream(items, yTolerance, pageCrop, userCuts, rowBands);
       lastStreamDividers = res.dividers || [];
@@ -1220,7 +1204,7 @@ async function runExtraction({ silentFast = false } = {}) {
       currentPage: currentPageNum,
       yTolerance: s.yTolerance,
       pruneEmptyCols: s.pruneEmptyCols,
-      detectRowBands: s.detectRowBands,
+      detectRowBands: s.advanced.detectRowBands,
       cachedPageItems: rawPageTextItems,
       ocrActive: s.ocrActive,
       builtinParser: s.builtinParser,
@@ -1300,6 +1284,16 @@ async function runExtraction({ silentFast = false } = {}) {
       store.dispatch({ type: 'SET_LOADING', payload: null });
     }
   }
+}
+
+// Debounced extraction: coalesces rapid triggers (e.g. checkbox toggles)
+// into a single runExtraction call after EXTRACTION_DEBOUNCE_MS of quiet.
+function runExtractionDebounced(opts = {}) {
+  if (extractionDebounceTimer) clearTimeout(extractionDebounceTimer);
+  extractionDebounceTimer = setTimeout(() => {
+    extractionDebounceTimer = null;
+    runExtraction(opts);
+  }, EXTRACTION_DEBOUNCE_MS);
 }
 
 // --- Interactive Viewport Overlay & Crop Handlers ---
@@ -2069,7 +2063,7 @@ async function batchExtractAll() {
           currentPage: 1,
           yTolerance: s.yTolerance,
           pruneEmptyCols: s.pruneEmptyCols,
-          detectRowBands: s.detectRowBands,
+          detectRowBands: s.advanced.detectRowBands,
           builtinParser: s.builtinParser,
           getCropForPage: (p, pageItems) => {
             if (pageOverrideFlags[p] && pageCropAreas[p]) return pageCropAreas[p];
@@ -2151,7 +2145,7 @@ function exportTemplateJson() {
     mode: s.mode,
     scope: s.scope,
     yTolerance: s.yTolerance,
-    detectRowBands: s.detectRowBands,
+    detectRowBands: s.advanced.detectRowBands,
     pruneEmptyCols: s.pruneEmptyCols,
     globalCropArea,
     globalColumnDividers,
@@ -2212,7 +2206,7 @@ async function importTemplateFile(file) {
     if (cfg.scope) store.dispatch({ type: 'SET_SCOPE', payload: cfg.scope });
     if (cfg.yTolerance != null) store.dispatch({ type: 'SET_Y_TOLERANCE', payload: cfg.yTolerance });
     if (typeof cfg.detectRowBands === 'boolean') {
-      store.dispatch({ type: 'SET_DETECT_ROW_BANDS', payload: cfg.detectRowBands });
+      store.dispatch({ type: 'SET_ADVANCED_SETTINGS', payload: { detectRowBands: cfg.detectRowBands } });
     }
     if (typeof cfg.pruneEmptyCols === 'boolean') {
       store.dispatch({ type: 'SET_PRUNE_COLS', payload: cfg.pruneEmptyCols });
@@ -2878,13 +2872,12 @@ async function loadDemo(type = 'lattice') {
     } else if (type === 'zebra') {
       await loadPDF(createZebraDemoPdf(), 'Demo_Zebra_Striped_MultiLine.pdf');
       store.dispatch({ type: 'SET_MODE', payload: 'stream' });
-      store.dispatch({ type: 'SET_DETECT_ROW_BANDS', payload: true });
-      store.dispatch({ type: 'SET_MERGE_WRAPPED_ROWS', payload: true });
+      store.dispatch({ type: 'SET_ADVANCED_SETTINGS', payload: { detectRowBands: true, mergeWrappedRows: true } });
       showToast('Loaded Sample 5: Zebra-Striped Multi-Line Table (Alt Row Color Detection)');
     } else if (type === 'anchor') {
       await loadPDF(createAnchorDemoPdf(), 'Demo_Anchor_Pattern.pdf');
       store.dispatch({ type: 'SET_MODE', payload: 'stream' });
-      store.dispatch({ type: 'SET_MERGE_WRAPPED_ROWS', payload: true });
+      store.dispatch({ type: 'SET_ADVANCED_SETTINGS', payload: { mergeWrappedRows: true } });
       showToast('Loaded Sample 6: Anchor Pattern Table (Row detection via Date/Dr-Cr pattern)');
     }
   } catch (err) {
@@ -3607,7 +3600,7 @@ const AdvancedSettingsModal = (state, dispatch) => {
   const handleToggle = (key, checked) => {
     dispatch({ type: "SET_ADVANCED_SETTINGS", payload: { [key]: checked } });
     drawDebugOverlay();
-    runExtraction();
+    runExtractionDebounced();
   };
 
   const handleNumber = (key, value) => {
@@ -3615,20 +3608,20 @@ const AdvancedSettingsModal = (state, dispatch) => {
     if (!isNaN(num)) {
       dispatch({ type: "SET_ADVANCED_SETTINGS", payload: { [key]: num } });
       drawDebugOverlay();
-      runExtraction();
+      runExtractionDebounced();
     }
   };
 
   const handleText = (key, value) => {
     dispatch({ type: "SET_ADVANCED_SETTINGS", payload: { [key]: value } });
     drawDebugOverlay();
-    runExtraction();
+    runExtractionDebounced();
   };
 
   const handleSelect = (key, value) => {
     dispatch({ type: "SET_ADVANCED_SETTINGS", payload: { [key]: value } });
     drawDebugOverlay();
-    runExtraction();
+    runExtractionDebounced();
   };
 
   const apply = () => {
@@ -3889,7 +3882,7 @@ const AdvancedSettingsModal = (state, dispatch) => {
                 <span class="text-xs" style="color: var(--text-muted);">Remove blank columns from result</span>
                 <input type="checkbox" class="nd-switch" .checked=${state.pruneEmptyCols} @change=${(e) => {
                   dispatch({ type: "SET_PRUNE_COLS", payload: e.target.checked });
-                  runExtraction();
+                  runExtractionDebounced();
                 }} />
               </div>
               <div class="flex flex-col items-start gap-1">
@@ -3898,23 +3891,24 @@ const AdvancedSettingsModal = (state, dispatch) => {
                 <input type="checkbox" class="nd-switch" .checked=${state.showBounds} @change=${(e) => {
                   dispatch({ type: "SET_SHOW_BOUNDS", payload: e.target.checked });
                   drawDebugOverlay();
+                  runExtractionDebounced();
                 }} />
               </div>
               ${state.mode === "stream" ? html`
                 <div class="flex flex-col items-start gap-1">
                   <label class="text-xs" style="color: var(--text-muted);">Detect Row Bands</label>
                   <span class="text-xs" style="color: var(--text-muted);">Group multi-line zebra rows by background color</span>
-                  <input type="checkbox" class="nd-switch" .checked=${state.detectRowBands} @change=${(e) => {
-                    dispatch({ type: "SET_DETECT_ROW_BANDS", payload: e.target.checked });
-                    runExtraction();
+                  <input type="checkbox" class="nd-switch" .checked=${state.advanced.detectRowBands} @change=${(e) => {
+                    dispatch({ type: "SET_ADVANCED_SETTINGS", payload: { detectRowBands: e.target.checked } });
+                    runExtractionDebounced();
                   }} />
                 </div>
                 <div class="flex flex-col items-start gap-1">
                   <label class="text-xs" style="color: var(--text-muted);">Merge Wrapped Rows</label>
                   <span class="text-xs" style="color: var(--text-muted);">Join continuation lines into narration</span>
-                  <input type="checkbox" class="nd-switch" .checked=${state.mergeWrappedRows} @change=${(e) => {
-                    dispatch({ type: "SET_MERGE_WRAPPED_ROWS", payload: e.target.checked });
-                    runExtraction();
+                  <input type="checkbox" class="nd-switch" .checked=${state.advanced.mergeWrappedRows} @change=${(e) => {
+                    dispatch({ type: "SET_ADVANCED_SETTINGS", payload: { mergeWrappedRows: e.target.checked } });
+                    runExtractionDebounced();
                   }} />
                 </div>
                 <div class="flex flex-col items-start gap-1">
@@ -3922,7 +3916,7 @@ const AdvancedSettingsModal = (state, dispatch) => {
                   <span class="text-xs" style="color: var(--text-muted);">Row clustering tolerance (pt)</span>
                   <input type="number" min="1" max="15" .value=${state.yTolerance} style="width: 64px; text-align: center; padding: 4px 6px;" @change=${(e) => {
                     dispatch({ type: "SET_Y_TOLERANCE", payload: parseFloat(e.target.value) || 6 });
-                    runExtraction();
+                    runExtractionDebounced();
                   }} />
                 </div>
               ` : ""}
