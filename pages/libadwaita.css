@@ -994,6 +994,26 @@ select:focus {
   color: var(--adw-window-fg);
 }
 
+.value-badge-success {
+  background-color: var(--success-bg, color-mix(in srgb, #2e7d32 15%, transparent));
+  color: var(--success-fg, #2e7d32);
+}
+
+.value-badge-warn {
+  background-color: var(--warning-bg, color-mix(in srgb, #f57f17 15%, transparent));
+  color: var(--warning-fg, #f57f17);
+}
+
+.value-badge-info {
+  background-color: var(--info-bg, color-mix(in srgb, #1565c0 15%, transparent));
+  color: var(--info-fg, #1565c0);
+}
+
+.value-badge-error {
+  background-color: var(--error-bg, color-mix(in srgb, #c62828 15%, transparent));
+  color: var(--error-fg, #c62828);
+}
+
 /* ========================================================================
    Libadwaita Status Page
    ======================================================================== */
@@ -1870,7 +1890,7 @@ progressive-table .progressive-table-more {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 100;
+  z-index: 9999;
   padding: 1rem;
 }
 

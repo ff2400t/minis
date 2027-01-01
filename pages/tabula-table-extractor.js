@@ -2768,6 +2768,90 @@ startxref
   return new TextEncoder().encode(pdf);
 }
 
+// Demo 6: 🎯 Anchor Pattern Table (Row detection via Date/Dr-Cr pattern, no lattice, no colors)
+function createAnchorDemoPdf() {
+  const stream = `
+    BT
+    /F1 12 Tf
+    1 0 0 1 45 745 Tm (ACME TRADING CO. - Purchase Register) Tj
+    /F1 9 Tf
+    1 0 0 1 45 730 Tm (Period: Jan 2026 - No grid lines, no row colors, rows detected by Date/Dr-Cr anchors) Tj
+    ET
+    BT
+    /F1 9 Tf
+    0 0 0 rg
+    1 0 0 1 52 695 Tm (Date) Tj
+    1 0 0 1 135 695 Tm (Dr/Cr) Tj
+    1 0 0 1 200 695 Tm (Particulars) Tj
+    1 0 0 1 420 695 Tm (Voucher No.) Tj
+    1 0 0 1 510 695 Tm (Amount) Tj
+    ET
+    BT
+    /F1 8.5 Tf
+    0 0 0 rg
+    1 0 0 1 52 670 Tm (01-Jan-26) Tj
+    1 0 0 1 135 670 Tm (Dr) Tj
+    1 0 0 1 200 670 Tm (Opening Stock - Raw Materials) Tj
+    1 0 0 1 420 670 Tm (STK-001) Tj
+    1 0 0 1 510 670 Tm (1,25,000.00) Tj
+    1 0 0 1 52 650 Tm (03-Jan-26) Tj
+    1 0 0 1 135 650 Tm (Cr) Tj
+    1 0 0 1 200 650 Tm (Purchase - Steel Sheets 2mm) Tj
+    1 0 0 1 420 650 Tm (PUR-2026-003) Tj
+    1 0 0 1 510 650 Tm (4,85,000.00) Tj
+    1 0 0 1 52 630 Tm (05-Jan-26) Tj
+    1 0 0 1 135 630 Tm (Dr) Tj
+    1 0 0 1 200 630 Tm (Purchase - Copper Wire 1.5sqmm) Tj
+    1 0 0 1 420 630 Tm (PUR-2026-007) Tj
+    1 0 0 1 510 630 Tm (2,10,000.00) Tj
+    1 0 0 1 52 610 Tm (07-Jan-26) Tj
+    1 0 0 1 135 610 Tm (Cr) Tj
+    1 0 0 1 200 610 Tm (Payment to Vendor - ABC Steel Ltd) Tj
+    1 0 0 1 420 610 Tm (PAY-0042) Tj
+    1 0 0 1 510 610 Tm (3,50,000.00) Tj
+    1 0 0 1 52 590 Tm (09-Jan-26) Tj
+    1 0 0 1 135 590 Tm (Dr) Tj
+    1 0 0 1 200 590 Tm (Purchase - Aluminium Profiles) Tj
+    1 0 0 1 420 590 Tm (PUR-2026-011) Tj
+    1 0 0 1 510 590 Tm (6,75,000.00) Tj
+    1 0 0 1 52 570 Tm (11-Jan-26) Tj
+    1 0 0 1 135 570 Tm (Cr) Tj
+    1 0 0 1 200 570 Tm (Sales Return - Defective Batch) Tj
+    1 0 0 1 420 570 Tm (RET-0021) Tj
+    1 0 0 1 510 570 Tm (85,000.00) Tj
+    1 0 0 1 52 550 Tm (13-Jan-26) Tj
+    1 0 0 1 135 550 Tm (Dr) Tj
+    1 0 0 1 200 550 Tm (Purchase - PVC Pipes 4 inch) Tj
+    1 0 0 1 420 550 Tm (PUR-2026-018) Tj
+    1 0 0 1 510 550 Tm (1,95,000.00) Tj
+    1 0 0 1 52 530 Tm (15-Jan-26) Tj
+    1 0 0 1 135 530 Tm (Dr) Tj
+    1 0 0 1 200 530 Tm (Freight & Cartage Inward) Tj
+    1 0 0 1 420 530 Tm (FRT-005) Tj
+    1 0 0 1 510 530 Tm (42,000.00) Tj
+    ET
+  `;
+  const clean = stream.trim();
+  const pdf = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+5 0 obj << /Length ${clean.length} >>
+stream
+${clean}
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+500
+%%EOF`;
+  return new TextEncoder().encode(pdf);
+}
+
 // Unified Demo Loader
 async function loadDemo(type = 'lattice') {
   try {
@@ -2795,6 +2879,10 @@ async function loadDemo(type = 'lattice') {
       await loadPDF(createZebraDemoPdf(), 'Demo_Zebra_Striped_MultiLine.pdf');
       store.dispatch({ type: 'SET_MODE', payload: 'stream' });
       showToast('Loaded Sample 5: Zebra-Striped Multi-Line Table (Alt Row Color Detection)');
+    } else if (type === 'anchor') {
+      await loadPDF(createAnchorDemoPdf(), 'Demo_Anchor_Pattern.pdf');
+      store.dispatch({ type: 'SET_MODE', payload: 'stream' });
+      showToast('Loaded Sample 6: Anchor Pattern Table (Row detection via Date/Dr-Cr pattern)');
     }
   } catch (err) {
     console.error('Demo loading error:', err);
@@ -2913,87 +3001,7 @@ const Toolbar = (state, dispatch) => html`
 
 const UtilityPane = (state, dispatch) => html`
   <div class="space-y-4">
-    ${lwGroup("Extraction Options", lwCard(html`
-      ${lwRow(
-        "Prune Empty Cols",
-        "Remove blank columns",
-        html`
-          <input
-            type="checkbox"
-            class="nd-switch"
-            .checked=${state.pruneEmptyCols}
-            @change=${(e) => {
-              dispatch({ type: "SET_PRUNE_COLS", payload: e.target.checked });
-              runExtraction();
-            }}
-          />
-        `
-      )}
-      ${lwRow(
-        "Debug Bounds",
-        "Show boxes & cut lines",
-        html`
-          <input
-            type="checkbox"
-            class="nd-switch"
-            .checked=${state.showBounds}
-            @change=${(e) => {
-              dispatch({ type: "SET_SHOW_BOUNDS", payload: e.target.checked });
-              drawDebugOverlay();
-            }}
-          />
-        `
-      )}
-      ${state.mode === "stream" ? lwRow(
-        "Alt Row Colors",
-        "Group multi-line zebra rows",
-        html`
-          <input
-            type="checkbox"
-            class="nd-switch"
-            .checked=${state.detectRowBands}
-            @change=${(e) => {
-              dispatch({ type: "SET_DETECT_ROW_BANDS", payload: e.target.checked });
-              runExtraction();
-            }}
-          />
-        `
-      ) : ""}
-      ${state.mode === "stream" ? lwRow(
-        "Merge Wrapped Rows",
-        "Join continuation lines into narration",
-        html`
-          <input
-            type="checkbox"
-            class="nd-switch"
-            .checked=${state.mergeWrappedRows}
-            @change=${(e) => {
-              dispatch({ type: "SET_MERGE_WRAPPED_ROWS", payload: e.target.checked });
-              runExtraction();
-            }}
-          />
-        `
-      ) : ""}
-      ${state.mode === "stream" ? lwRow(
-        "Y-Gap Tolerance",
-        "Row clustering (pt)",
-        html`
-          <input
-            type="number"
-            min="1"
-            max="15"
-            .value=${state.yTolerance}
-            style="width: 64px; text-align: center; padding: 4px 6px;"
-            @change=${(e) => {
-              dispatch({ type: "SET_Y_TOLERANCE", payload: parseFloat(e.target.value) || 6 });
-              runExtraction();
-            }}
-          />
-        `
-      ) : ""}
-    `))}
-
-    ${lwGroup("Crop & Cut Templates (JSON)", lwCard(html`
+    ${lwGroup("Crop & Cut Templates", lwCard(html`
       ${lwRow(
         "Global Template",
         (globalCropArea || globalColumnDividers) ? "Active across pages & batch" : "Not applied globally yet",
@@ -3561,6 +3569,17 @@ const DemoSelectorModal = (state, dispatch) => {
               </p>
               <button class="btn btn-secondary btn-sm mt-auto">Load Zebra Demo</button>
             </div>
+
+            <div class="demo-card" @click=${() => select("anchor")}>
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-sm">🎯 6. Anchor Pattern Table</span>
+                <span class="value-badge value-badge-info">Pattern</span>
+              </div>
+              <p class="text-xs leading-relaxed" style="color: var(--text-muted);">
+                No grid lines, no row colors. Rows detected by Date/Dr-Cr anchor pattern. Tests mergeContinuationRows with regex anchors.
+              </p>
+              <button class="btn btn-info btn-sm mt-auto">Load Anchor Demo</button>
+            </div>
           </div>
         </div>
         <div class="modal-footer">
@@ -3580,6 +3599,33 @@ const AdvancedSettingsModal = (state, dispatch) => {
       payload: { ...DEFAULT_ADVANCED },
     });
     showToast("Reset extraction and OCR settings to defaults.");
+  };
+
+  const handleToggle = (key, checked) => {
+    dispatch({ type: "SET_ADVANCED_SETTINGS", payload: { [key]: checked } });
+    drawDebugOverlay();
+    runExtraction();
+  };
+
+  const handleNumber = (key, value) => {
+    const num = parseFloat(value);
+    if (!isNaN(num)) {
+      dispatch({ type: "SET_ADVANCED_SETTINGS", payload: { [key]: num } });
+      drawDebugOverlay();
+      runExtraction();
+    }
+  };
+
+  const handleText = (key, value) => {
+    dispatch({ type: "SET_ADVANCED_SETTINGS", payload: { [key]: value } });
+    drawDebugOverlay();
+    runExtraction();
+  };
+
+  const handleSelect = (key, value) => {
+    dispatch({ type: "SET_ADVANCED_SETTINGS", payload: { [key]: value } });
+    drawDebugOverlay();
+    runExtraction();
   };
 
   const apply = () => {
@@ -3670,19 +3716,19 @@ const AdvancedSettingsModal = (state, dispatch) => {
             <div class="p-4 grid grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Line Length (pt)</label>
-                <input id="advMinLineLength" type="number" min="2" max="60" .value=${adv.minLineLength} class="w-full" />
+                <input id="advMinLineLength" type="number" min="2" max="60" .value=${adv.minLineLength} @change=${(e) => handleNumber("minLineLength", e.target.value)} class="w-full" />
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Col Width (pt)</label>
-                <input id="advMinColWidth" type="number" min="2" max="60" .value=${adv.minColWidth} class="w-full" />
+                <input id="advMinColWidth" type="number" min="2" max="60" .value=${adv.minColWidth} @change=${(e) => handleNumber("minColWidth", e.target.value)} class="w-full" />
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Row Height (pt)</label>
-                <input id="advMinRowHeight" type="number" min="2" max="40" .value=${adv.minRowHeight} class="w-full" />
+                <input id="advMinRowHeight" type="number" min="2" max="40" .value=${adv.minRowHeight} @change=${(e) => handleNumber("minRowHeight", e.target.value)} class="w-full" />
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Max Bar Thickness (pt)</label>
-                <input id="advMaxBorderThickness" type="number" min="1" max="25" .value=${adv.maxBorderThickness} class="w-full" />
+                <input id="advMaxBorderThickness" type="number" min="1" max="25" .value=${adv.maxBorderThickness} @change=${(e) => handleNumber("maxBorderThickness", e.target.value)} class="w-full" />
               </div>
             </div>
           `))}
@@ -3691,31 +3737,31 @@ const AdvancedSettingsModal = (state, dispatch) => {
             <div class="p-4 grid grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Y-Gap Tolerance (pt)</label>
-                <input id="advYTolerance" type="number" min="1" max="25" .value=${adv.yTolerance} class="w-full" />
+                <input id="advYTolerance" type="number" min="1" max="25" .value=${adv.yTolerance} @change=${(e) => handleNumber("yTolerance", e.target.value)} class="w-full" />
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Gutter Width (pt)</label>
-                <input id="advMinGutterWidth" type="number" min="1" max="30" .value=${adv.minGutterWidth} class="w-full" />
+                <input id="advMinGutterWidth" type="number" min="1" max="30" .value=${adv.minGutterWidth} @change=${(e) => handleNumber("minGutterWidth", e.target.value)} class="w-full" />
               </div>
               <div class="col-span-2 flex items-center justify-between pt-1">
                 <label class="text-xs" style="color: var(--text-muted);">Detect Alternate Row Background Colors (for multi-line rows)</label>
-                <input id="advDetectRowBands" type="checkbox" class="nd-switch" .checked=${adv.detectRowBands ?? true} />
+                <input id="advDetectRowBands" type="checkbox" class="nd-switch" .checked=${adv.detectRowBands ?? true} @change=${(e) => handleToggle("detectRowBands", e.target.checked)} />
               </div>
               <div class="col-span-2 flex items-center justify-between pt-1">
                 <label class="text-xs" style="color: var(--text-muted);">Merge Continuation Rows (join wrapped narration lines)</label>
-                <input id="advMergeWrappedRows" type="checkbox" class="nd-switch" .checked=${adv.mergeWrappedRows ?? true} />
+                <input id="advMergeWrappedRows" type="checkbox" class="nd-switch" .checked=${adv.mergeWrappedRows ?? true} @change=${(e) => handleToggle("mergeWrappedRows", e.target.checked)} />
               </div>
               <div class="col-span-2">
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Row Anchor Regex (empty = auto Date / Dr|Cr)</label>
-                <input id="advRowAnchorPattern" type="text" .value=${adv.rowAnchorPattern || ""} placeholder="e.g. ^\\d{2}[-/]\\d{2}[-/]\\d{2,4} or ^(Dr|Cr)$" class="w-full font-mono text-xs" />
+                <input id="advRowAnchorPattern" type="text" .value=${adv.rowAnchorPattern || ""} placeholder="e.g. ^\\d{2}[-/]\\d{2}[-/]\\d{2,4} or ^(Dr|Cr)$" @input=${(e) => handleText("rowAnchorPattern", e.target.value)} class="w-full font-mono text-xs" />
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Anchor Col Index (0-based or auto)</label>
-                <input id="advRowAnchorCol" type="text" .value=${adv.rowAnchorCol ?? "auto"} placeholder="auto" class="w-full" />
+                <input id="advRowAnchorCol" type="text" .value=${adv.rowAnchorCol ?? "auto"} placeholder="auto" @input=${(e) => handleText("rowAnchorCol", e.target.value)} class="w-full" />
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Narration Col Index (0-based or auto)</label>
-                <input id="advNarrationCol" type="text" .value=${adv.narrationCol ?? "auto"} placeholder="auto" class="w-full" />
+                <input id="advNarrationCol" type="text" .value=${adv.narrationCol ?? "auto"} placeholder="auto" @input=${(e) => handleText("narrationCol", e.target.value)} class="w-full" />
               </div>
             </div>
           `))}
@@ -3724,27 +3770,27 @@ const AdvancedSettingsModal = (state, dispatch) => {
             <div class="p-4 grid grid-cols-2 gap-3">
               <div class="col-span-2 flex items-center justify-between pt-1">
                 <label class="text-xs" style="color: var(--text-muted);">Auto-Detect Header Row</label>
-                <input id="advDetectHeader" type="checkbox" class="nd-switch" .checked=${adv.detectHeader !== false} />
+                <input id="advDetectHeader" type="checkbox" class="nd-switch" .checked=${adv.detectHeader !== false} @change=${(e) => handleToggle("detectHeader", e.target.checked)} />
               </div>
               <div class="col-span-2 flex items-center justify-between pt-1">
                 <label class="text-xs" style="color: var(--text-muted);">Ignore Page Heading/Title Rows</label>
-                <input id="advIgnorePageHeading" type="checkbox" class="nd-switch" .checked=${adv.ignorePageHeading !== false} />
+                <input id="advIgnorePageHeading" type="checkbox" class="nd-switch" .checked=${adv.ignorePageHeading !== false} @change=${(e) => handleToggle("ignorePageHeading", e.target.checked)} />
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Header Match Regex (optional)</label>
-                <input id="advHeaderMatchPattern" type="text" .value=${adv.headerMatchPattern || ""} placeholder="e.g. (Particulars|Date|Amount|Description)" class="w-full font-mono text-xs" />
+                <input id="advHeaderMatchPattern" type="text" .value=${adv.headerMatchPattern || ""} placeholder="e.g. (Particulars|Date|Amount|Description)" @input=${(e) => handleText("headerMatchPattern", e.target.value)} class="w-full font-mono text-xs" />
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Header Row Index (0-based or auto)</label>
-                <input id="advHeaderRowIndex" type="text" .value=${adv.headerRowIndex ?? "auto"} placeholder="auto" class="w-full" />
+                <input id="advHeaderRowIndex" type="text" .value=${adv.headerRowIndex ?? "auto"} placeholder="auto" @input=${(e) => handleText("headerRowIndex", e.target.value)} class="w-full" />
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Cols for Heading Row</label>
-                <input id="advHeadingMinCols" type="number" min="1" max="5" .value=${adv.headingMinCols ?? 1} class="w-full" />
+                <input id="advHeadingMinCols" type="number" min="1" max="5" .value=${adv.headingMinCols ?? 1} @change=${(e) => handleNumber("headingMinCols", e.target.value)} class="w-full" />
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Max Cols for Heading Row</label>
-                <input id="advHeadingMaxCols" type="number" min="1" max="5" .value=${adv.headingMaxCols ?? 2} class="w-full" />
+                <input id="advHeadingMaxCols" type="number" min="1" max="5" .value=${adv.headingMaxCols ?? 2} @change=${(e) => handleNumber("headingMaxCols", e.target.value)} class="w-full" />
               </div>
             </div>
           `))}
@@ -3753,7 +3799,7 @@ const AdvancedSettingsModal = (state, dispatch) => {
             <div class="p-4 grid grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Image Preprocessing</label>
-                <select id="advOcrPreprocess" class="w-full">
+                <select id="advOcrPreprocess" class="w-full" @change=${(e) => handleSelect("ocrPreprocess", e.target.value)}>
                   <option value="otsu" ?selected=${adv.ocrPreprocess === "otsu"}>Otsu Binarization (Optimal)</option>
                   <option value="adaptive" ?selected=${adv.ocrPreprocess === "adaptive"}>Adaptive Local Threshold</option>
                   <option value="contrast" ?selected=${adv.ocrPreprocess === "contrast"}>Grayscale + Contrast Boost</option>
@@ -3762,7 +3808,7 @@ const AdvancedSettingsModal = (state, dispatch) => {
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">OCR Upscale (DPI Boost)</label>
-                <select id="advOcrUpscale" class="w-full">
+                <select id="advOcrUpscale" class="w-full" @change=${(e) => handleSelect("ocrUpscale", e.target.value)}>
                   <option value="2" ?selected=${adv.ocrUpscale === 2}>2x Scale (~300 DPI)</option>
                   <option value="3" ?selected=${adv.ocrUpscale === 3}>3x Scale (Ultra High)</option>
                   <option value="1" ?selected=${adv.ocrUpscale === 1}>1x Scale (Native)</option>
@@ -3770,7 +3816,7 @@ const AdvancedSettingsModal = (state, dispatch) => {
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Page Segmentation (PSM)</label>
-                <select id="advOcrPsm" class="w-full">
+                <select id="advOcrPsm" class="w-full" @change=${(e) => handleSelect("ocrPsm", e.target.value)}>
                   <option value="6" ?selected=${adv.ocrPsm === "6"}>PSM 6: Uniform Block</option>
                   <option value="3" ?selected=${adv.ocrPsm === "3"}>PSM 3: Auto Segmentation</option>
                   <option value="11" ?selected=${adv.ocrPsm === "11"}>PSM 11: Sparse Text</option>
@@ -3779,11 +3825,11 @@ const AdvancedSettingsModal = (state, dispatch) => {
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">OCR Language Code</label>
-                <input id="advOcrLang" type="text" .value=${adv.ocrLang || "eng"} class="w-full" />
+                <input id="advOcrLang" type="text" .value=${adv.ocrLang || "eng"} @input=${(e) => handleText("ocrLang", e.target.value)} class="w-full" />
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Character Whitelist</label>
-                <select id="advOcrWhitelistMode" class="w-full">
+                <select id="advOcrWhitelistMode" class="w-full" @change=${(e) => handleSelect("ocrWhitelistMode", e.target.value)}>
                   <option value="all" ?selected=${adv.ocrWhitelistMode === "all"}>All Characters</option>
                   <option value="numeric" ?selected=${adv.ocrWhitelistMode === "numeric"}>Strict Numeric</option>
                   <option value="alphanumeric" ?selected=${adv.ocrWhitelistMode === "alphanumeric"}>Alphanumeric</option>
@@ -3792,11 +3838,11 @@ const AdvancedSettingsModal = (state, dispatch) => {
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Min Confidence (%)</label>
-                <input id="advOcrMinConfidence" type="number" min="0" max="95" .value=${adv.ocrMinConfidence ?? 30} class="w-full" />
+                <input id="advOcrMinConfidence" type="number" min="0" max="95" .value=${adv.ocrMinConfidence ?? 30} @change=${(e) => handleNumber("ocrMinConfidence", e.target.value)} class="w-full" />
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">OCR Target Scope</label>
-                <select id="advOcrScope" class="w-full">
+                <select id="advOcrScope" class="w-full" @change=${(e) => handleSelect("ocrScope", e.target.value)}>
                   <option value="auto" ?selected=${adv.ocrScope === "auto"}>Auto (Crop if set)</option>
                   <option value="crop" ?selected=${adv.ocrScope === "crop"}>Crop Area Only</option>
                   <option value="page" ?selected=${adv.ocrScope === "page"}>Full Page Always</option>
@@ -3804,27 +3850,102 @@ const AdvancedSettingsModal = (state, dispatch) => {
               </div>
               <div>
                 <label class="block text-xs mb-1" style="color: var(--text-muted);">Custom Whitelist</label>
-                <input id="advOcrCustomWhitelist" type="text" .value=${adv.ocrCustomWhitelist || ""} placeholder="e.g. 0123456789.,$€-" class="w-full" />
+                <input id="advOcrCustomWhitelist" type="text" .value=${adv.ocrCustomWhitelist || ""} placeholder="e.g. 0123456789.,$€-" @input=${(e) => handleText("ocrCustomWhitelist", e.target.value)} class="w-full" />
               </div>
             </div>
             ${lwRow("Show OCR Word Boxes", "Draw detected word boxes on canvas", html`
-              <input id="advOcrShowBoxes" type="checkbox" class="nd-switch" ?checked=${adv.ocrShowBoxes !== false} />
+              <input id="advOcrShowBoxes" type="checkbox" class="nd-switch" ?checked=${adv.ocrShowBoxes !== false} @change=${(e) => handleToggle("ocrShowBoxes", e.target.checked)} />
             `)}
             ${lwRow("3x3 Median Denoise", "Reduce salt-and-pepper noise", html`
-              <input id="advOcrDenoise" type="checkbox" class="nd-switch" ?checked=${adv.ocrDenoise !== false} />
+              <input id="advOcrDenoise" type="checkbox" class="nd-switch" ?checked=${adv.ocrDenoise !== false} @change=${(e) => handleToggle("ocrDenoise", e.target.checked)} />
             `)}
             ${lwRow("Invert Document Colors", "For white-on-dark scans", html`
-              <input id="advOcrInvert" type="checkbox" class="nd-switch" ?checked=${adv.ocrInvert} />
+              <input id="advOcrInvert" type="checkbox" class="nd-switch" ?checked=${adv.ocrInvert} @change=${(e) => handleToggle("ocrInvert", e.target.checked)} />
             `)}
           `))}
 
           ${lwGroup("🧹 Matrix Cleanup", lwCard(html`
             ${lwRow("Prune Empty Columns", "Remove columns with only whitespace", html`
-              <input id="advPruneEmptyCols" type="checkbox" class="nd-switch" ?checked=${adv.pruneEmptyCols} />
+              <input id="advPruneEmptyCols" type="checkbox" class="nd-switch" ?checked=${adv.pruneEmptyCols} @change=${(e) => handleToggle("pruneEmptyCols", e.target.checked)} />
             `)}
             ${lwRow("Prune Empty Rows", "Remove rows with only whitespace", html`
-              <input id="advPruneEmptyRows" type="checkbox" class="nd-switch" ?checked=${adv.pruneEmptyRows} />
+              <input id="advPruneEmptyRows" type="checkbox" class="nd-switch" ?checked=${adv.pruneEmptyRows} @change=${(e) => handleToggle("pruneEmptyRows", e.target.checked)} />
             `)}
+          `))}
+
+          ${lwGroup("⚡ Quick Extraction Options", lwCard(html`
+            <div class="p-4 space-y-3">
+              ${lwRow("Prune Empty Columns", "Remove blank columns from result", html`
+                <input type="checkbox" class="nd-switch" .checked=${state.pruneEmptyCols} @change=${(e) => {
+                  dispatch({ type: "SET_PRUNE_COLS", payload: e.target.checked });
+                  runExtraction();
+                }} />
+              `)}
+              ${lwRow("Debug Bounds", "Show table boxes & cut lines on canvas", html`
+                <input type="checkbox" class="nd-switch" .checked=${state.showBounds} @change=${(e) => {
+                  dispatch({ type: "SET_SHOW_BOUNDS", payload: e.target.checked });
+                  drawDebugOverlay();
+                }} />
+              `)}
+              ${state.mode === "stream" ? lwRow("Detect Row Bands", "Group multi-line zebra rows by background color", html`
+                <input type="checkbox" class="nd-switch" .checked=${state.detectRowBands} @change=${(e) => {
+                  dispatch({ type: "SET_DETECT_ROW_BANDS", payload: e.target.checked });
+                  runExtraction();
+                }} />
+              `) : ""}
+              ${state.mode === "stream" ? lwRow("Merge Wrapped Rows", "Join continuation lines into narration", html`
+                <input type="checkbox" class="nd-switch" .checked=${state.mergeWrappedRows} @change=${(e) => {
+                  dispatch({ type: "SET_MERGE_WRAPPED_ROWS", payload: e.target.checked });
+                  runExtraction();
+                }} />
+              `) : ""}
+              ${state.mode === "stream" ? lwRow("Y-Gap Tolerance", "Row clustering tolerance (pt)", html`
+                <input type="number" min="1" max="15" .value=${state.yTolerance} style="width: 64px; text-align: center; padding: 4px 6px;" @change=${(e) => {
+                  dispatch({ type: "SET_Y_TOLERANCE", payload: parseFloat(e.target.value) || 6 });
+                  runExtraction();
+                }} />
+              `) : ""}
+            </div>
+          `))}
+
+          ${lwGroup("📄 Crop & Cut Templates", lwCard(html`
+            <div class="p-4 space-y-3">
+              ${lwRow(
+                "Apply Current as Global",
+                (globalCropArea || globalColumnDividers) ? "Active across pages & batch" : "Not applied globally yet",
+                html`
+                  <button class="btn btn-secondary btn-sm inline-flex items-center gap-1.5" @click=${applyCurrentAsGlobal}>
+                    ${iconSave(14)}
+                    <span>Apply All</span>
+                  </button>
+                `
+              )}
+              ${lwRow(
+                "Export Template",
+                "Save crop box & column cuts as JSON",
+                html`
+                  <button class="btn btn-secondary btn-sm inline-flex items-center gap-1.5" @click=${exportTemplateJson}>
+                    ${iconFileDown(14)}
+                    <span>Export</span>
+                  </button>
+                `
+              )}
+              ${lwRow(
+                "Import Template",
+                "Load saved JSON crop & cut config",
+                html`
+                  <label class="btn btn-secondary btn-sm cursor-pointer inline-flex items-center gap-1.5">
+                    ${iconFileUp(14)}
+                    <span>Import</span>
+                    <input type="file" accept=".json,application/json" style="display: none;" @change=${(e) => {
+                      const f = e.target.files && e.target.files[0];
+                      if (f) importTemplateFile(f);
+                      e.target.value = "";
+                    }} />
+                  </label>
+                `
+              )}
+            </div>
           `))}
         </div>
         <div class="modal-footer justify-between">
