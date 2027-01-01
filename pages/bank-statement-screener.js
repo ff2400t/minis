@@ -31,6 +31,11 @@ import {
 } from "/components/action-components.js";
 import { iconDownload, iconRotateCcw } from "/components/icons.js";
 import { sanitizeSheetName } from "/utils/table-utils.js";
+import {
+  SPREADSHEET_ACCEPT,
+  pickInitialSheet,
+  readSpreadsheetFile,
+} from "/utils/sheet-import.js";
 import { coerceMatrix } from "/utils/xlsx-utils.js";
 
 const STORAGE_KEY = "minis_bank_screener_rules_v1";
@@ -49,20 +54,6 @@ function loadSavedRules() {
     // Ignore storage errors
   }
   return getDefaultRules();
-}
-
-/**
- * Read a File as ArrayBuffer.
- * @param {File} file
- * @returns {Promise<ArrayBuffer>}
- */
-function readFileAsync(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = (e) => resolve(/** @type {ArrayBuffer} */ (e.target?.result));
-    reader.onerror = () => reject(new Error(`Failed to read file: ${file.name}`));
-    reader.readAsArrayBuffer(file);
-  });
 }
 
 /**
@@ -312,22 +303,15 @@ function BankStatementScreenerApp() {
     const file = files[0];
 
     try {
-      const buf = await readFileAsync(file);
-      // @ts-ignore: XLSX loaded from CDN
-      const wb = XLSX.read(buf, { type: "array", cellDates: false });
-      /** @type {Record<string, any[][]>} */
-      const rawSheets = {};
-      for (const name of wb.SheetNames) {
-        // @ts-ignore
-        rawSheets[name] = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: "" });
-      }
-      const firstSheet = wb.SheetNames[0];
+      const { sheetNames, rawSheets } = await readSpreadsheetFile(file);
+      const firstSheet = pickInitialSheet(rawSheets, sheetNames);
+      if (!firstSheet) throw new Error("No sheets found in file.");
       const mapping = detectColumns(rawSheets[firstSheet] || []);
       dispatch({
         type: "LOAD_WORKBOOK",
         payload: {
           fileName: file.name,
-          sheetNames: wb.SheetNames,
+          sheetNames,
           selectedSheet: firstSheet,
           rawSheets,
           mapping,
@@ -520,8 +504,8 @@ function BankStatementScreenerApp() {
         ${lwGroup("1. Upload Bank Statement", lwCard(html`
           <div class="p-4">
             <drop-zone
-              accepted=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
-              subtitle="Excel (.xlsx, .xls) or CSV bank statement — processed 100% locally in your browser"
+              accepted="${SPREADSHEET_ACCEPT}"
+              subtitle="Bank statement Excel (.xlsx/.xls) — including Tabula PDF-to-Excel — or CSV/TSV, processed 100% locally"
               @file-selected="${handleFileSelected}"
             ></drop-zone>
           </div>
