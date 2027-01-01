@@ -339,6 +339,7 @@ node --experimental-loader tests/loader.mjs --test tests/xlsx-utils.test.js
 |------|--------------|-------|
 | `tests/bank-screener.test.js` | `pages/bank-screener-engine.js` | Amount/date parsing, column detection, screening rules |
 | `tests/data-extractor.test.js` | `pages/data-extractor.js` | `loadBuiltInParsers` validation & error handling |
+| `tests/ledger-screener.test.js` | `pages/ledger-screener-engine.js`, `pages/transaction-screener-engine.js` | Tally/SAP parsing, column detection, mapping profiles, duplicate rules |
 | `tests/onnx-table-engine.test.js` | `pages/onnx-table-engine.js` | Escaping, number parsing, reading order, CER, table building |
 | `tests/pdf-extractor-utils.test.js` | `pages/pdf-extractor-utils.js` | Grouping, export matrices, metadata display, view prefs, parser config, one-shot parsing |
 | `tests/table-utils.test.js` | `pages/utils/table-utils.js` | Extension stripping, sheet names, CSV/TSV, `runSequential` |
