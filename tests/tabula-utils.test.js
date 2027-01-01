@@ -161,4 +161,81 @@ describe("tabula-utils: mergeContinuationRows", () => {
     ];
     assert.deepEqual(mergeContinuationRows(generic), generic);
   });
+
+  it("merges multi-line narration spanning 3+ continuation rows", () => {
+    const input = [
+      ["Date", "Description", "Amount", "Balance"],
+      ["01/04/2026", "INVOICE PAYMENT", "1,000.00", "5,000.00"],
+      ["", "FOR SERVICES RENDERED", "", ""],
+      ["", "IN MARCH 2026", "", ""],
+      ["", "PER CONTRACT #ABC-123", "", ""],
+      ["02/04/2026", "INTEREST CREDIT", "50.00", "6,050.00"],
+    ];
+    const out = mergeContinuationRows(input);
+    assert.deepEqual(out, [
+      ["Date", "Description", "Amount", "Balance"],
+      ["01/04/2026", "INVOICE PAYMENT FOR SERVICES RENDERED IN MARCH 2026 PER CONTRACT #ABC-123", "1,000.00", "5,000.00"],
+      ["02/04/2026", "INTEREST CREDIT", "50.00", "6,050.00"],
+    ]);
+  });
+
+  it("handles mixed anchor types: Date in col 0, Dr/Cr in col 1", () => {
+    const input = [
+      ["Date", "Type", "Description", "Amount"],
+      ["01/04/2026", "Dr", "Payment to Vendor", "100.00"],
+      ["", "", "Invoice #123", ""],
+      ["02/04/2026", "Cr", "Refund Received", "50.00"],
+      ["", "", "Partial refund", ""],
+    ];
+    // Custom anchor: match either Date in col 0 OR Dr/Cr in col 1
+    const out = mergeContinuationRows(input, {
+      anchorPattern: "^(?:\\d{1,2}/\\d{1,2}/\\d{2,4}|Dr|Cr)$",
+      anchorCol: "auto",
+    });
+    assert.equal(out.length, 3); // header + 2 merged rows
+    assert.ok(out[1][2].includes("Invoice #123"));
+    assert.ok(out[2][2].includes("Partial refund"));
+  });
+
+  it("merges continuation rows when anchor in non-zero column and narration elsewhere", () => {
+    const input = [
+      ["Ref", "Date", "Type", "Narration", "Amt"],
+      ["A1", "01/04/2026", "Dr", "Payment", "100.00"],
+      ["", "", "", "to ABC Corp", ""],
+      ["B2", "02/04/2026", "Cr", "Receipt", "200.00"],
+      ["", "", "", "from XYZ Ltd", ""],
+    ];
+    // Anchor on Date column (index 1), narration in column 3
+    const out = mergeContinuationRows(input, {
+      anchorPattern: "^\\d{1,2}/\\d{1,2}/\\d{2,4}$",
+      anchorCol: 1,
+      narrationCol: 3,
+    });
+    assert.equal(out.length, 3); // header + 2 rows
+    assert.equal(out[1][3], "Payment to ABC Corp");
+    assert.equal(out[2][3], "Receipt from XYZ Ltd");
+  });
+
+  it("handles empty narration column gracefully", () => {
+    const input = [
+      ["Date", "Type", "Amount", "Notes"],
+      ["01/04/2026", "Dr", "100.00", ""],
+      ["", "", "", "Note only"],
+      ["02/04/2026", "Cr", "50.00", ""],
+    ];
+    const out = mergeContinuationRows(input, { anchorPattern: "^(Dr|Cr)$", anchorCol: 1 });
+    assert.equal(out.length, 3);
+    assert.equal(out[1][3], "Note only");
+  });
+
+  it("does not crash when anchor pattern matches header row", () => {
+    const input = [
+      ["Date", "Dr/Cr", "Amount"], // header contains "Dr/Cr"
+      ["01/04/2026", "Dr", "100.00"],
+      ["", "", "Note"],
+    ];
+    const out = mergeContinuationRows(input, { anchorPattern: "^(Dr|Cr)$", anchorCol: 1 });
+    assert.equal(out.length, 2); // header + 1 data row (continuation merged)
+    assert.equal(out[1][2], "100.00 Note");
+  });
 });
