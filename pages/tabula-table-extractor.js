@@ -2878,10 +2878,13 @@ async function loadDemo(type = 'lattice') {
     } else if (type === 'zebra') {
       await loadPDF(createZebraDemoPdf(), 'Demo_Zebra_Striped_MultiLine.pdf');
       store.dispatch({ type: 'SET_MODE', payload: 'stream' });
+      store.dispatch({ type: 'SET_DETECT_ROW_BANDS', payload: true });
+      store.dispatch({ type: 'SET_MERGE_WRAPPED_ROWS', payload: true });
       showToast('Loaded Sample 5: Zebra-Striped Multi-Line Table (Alt Row Color Detection)');
     } else if (type === 'anchor') {
       await loadPDF(createAnchorDemoPdf(), 'Demo_Anchor_Pattern.pdf');
       store.dispatch({ type: 'SET_MODE', payload: 'stream' });
+      store.dispatch({ type: 'SET_MERGE_WRAPPED_ROWS', payload: true });
       showToast('Loaded Sample 6: Anchor Pattern Table (Row detection via Date/Dr-Cr pattern)');
     }
   } catch (err) {
