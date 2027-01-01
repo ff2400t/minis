@@ -30,7 +30,7 @@ A simple guide to extracting tables from PDFs and scanned images into Excel or C
 
 For common accounting exports you can skip manual cut setup:
 
-1. Open the PDF, then choose **Parser** in the toolbar (or inside **Extraction Options** in the utility panel).
+1. Open the PDF, then choose **Parser** in the main toolbar.
 2. Pick **SAP Ledger (FBL1N / FAGLL03)** or **Tally Ledger**.
 3. Tabula detects the table header, switches to **Stream** mode, fits the crop box, and places column dividers automatically.
    - **SAP Ledger:** detects `St`, `G/L Acc`, `DocumentNo`, `Doc. Date`, `Pstng Date`, `Local Crcy Amt`, `Text`, `Reference`, `OffsetAc`, etc., and normalizes trailing-minus amounts (`1,234.56-` → `-1234.56`).

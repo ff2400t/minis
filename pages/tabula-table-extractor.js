@@ -3370,13 +3370,6 @@ const UtilityPane = (state, dispatch) => html`
   <div class="space-y-4">
     ${lwGroup("Extraction Options", lwCard(html`
       ${lwRow(
-        "Built-in Parser",
-        state.builtinParser && TABULA_PARSERS[state.builtinParser]
-          ? TABULA_PARSERS[state.builtinParser].description
-          : "Auto-layout for SAP FBL1N or Tally ledger PDFs",
-        renderBuiltinParserMenu(state)
-      )}
-      ${lwRow(
         "Prune Empty Cols",
         "Remove blank columns",
         html`
