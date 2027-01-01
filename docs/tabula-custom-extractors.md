@@ -8,6 +8,7 @@ A developer guide to the extraction utilities bundled with `pages/tabula-table-e
 
 | Module | Purpose | Key Exports |
 |---|---|---|
+| `pages/tabula-library.js` | Shared standalone Lattice/Stream table extraction engine used by the interactive app | `TabulaExtractor`, `parseTabulaStream`, `parseTabulaLattice`, `detectPageRowBands`, `pruneEmptyColumns`, `autoDetectTableArea` |
 | `pages/tabula-utils.js` | Crop/cut templates, continuation-row merging, PDF graphics/row-band detection, text clustering, and viewport crop/cut controller | `buildTabulaTemplateConfig`, `parseTabulaTemplateConfig`, `isValidCropArea`, `mergeContinuationRows`, `normalizePdfFillColor`, `isNearWhite`, `colorsMatch`, `extractFilledRectsFromOpList`, `detectRowBackgroundBands`, `clusterRowsByYTolerance`, `groupTextNodesWithRowBands`, `createViewportController` |
 | `pages/tabula-parsers.js` | Built-in layout detection for SAP FBL1N/ALV and Tally ledger exports (crop/cut derivation, amount normalization, header/row cleanup) | `detectBuiltinParserLayout`, `detectSapLedgerLayout`, `detectTallyLedgerLayout`, `cleanupMatrixForParser`, `normalizeParserMoneyCell`, `TABULA_PARSERS`, `TABULA_PARSER_OPTIONS` |
 

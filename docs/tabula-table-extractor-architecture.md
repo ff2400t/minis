@@ -5,7 +5,8 @@ A brief guide to how `tabula-table-extractor` works under the hood (100% client-
 ## 1. Files & Responsibilities
 
 - **`pages/tabula-table-extractor.html`**: Entry shell loading Libadwaita styles (`unified-theme.css`, `nd-switch.css`), `<app-layout>`, CDN libraries (PDF.js `3.11.174`, SheetJS `xlsx 0.18.5`, Tesseract.js `v5`), and custom canvas/batch/drop-overlay CSS.
-- **`pages/tabula-table-extractor.js`**: Main application controller, state store, PDF/OCR rendering, Lattice/Stream extraction engines, interactive overlay handlers, batch queue, and `lit-html` UI components.
+- **`pages/tabula-table-extractor.js`**: Main application controller, state store, PDF/OCR rendering, extraction orchestration/header promotion, interactive overlay handlers, batch queue, and `lit-html` UI components.
+- **`pages/tabula-library.js`**: Canonical shared Lattice/Stream extraction engine (`parseTabulaStream`, `parseTabulaLattice`, `detectPageRowBands`, `pruneEmptyColumns`, `autoDetectTableArea`, `TabulaExtractor`), usable standalone without the interactive UI.
 - **`pages/tabula-utils.js`**: Shared helpers for Excel worksheet naming, portable JSON crop/cut templates, continuation-row merging, zebra-row background detection (`extractFilledRectsFromOpList`, `detectRowBackgroundBands`, `groupTextNodesWithRowBands`), and the crop/cut viewport interaction controller (`createViewportController`).
 - **`pages/tabula-parsers.js`**: Pure built-in layout presets for SAP FBL1N/ALV and Tally ledger exports (`detectBuiltinParserLayout`, `cleanupMatrixForParser`). Uses broad keyword families (not per-column regexes) plus PDF geometry to derive crop boxes, column dividers and amount/row cleanup without DOM or PDF.js dependencies.
 
@@ -34,13 +35,13 @@ File Input / Window Drop (PDF, Image, or JSON Template)
 
 Both single-file interactive runs (`runExtraction`) and multi-file batch runs (`batchExtractAll`) share `extractTableFromPdfDoc`:
 
-1. **Lattice Mode (`parseTabulaLattice`)**:
-   - Inspects `page.getOperatorList()` for horizontal/vertical strokes and thin filled border rectangles.
+1. **Lattice Mode (`parseTabulaLattice` in `pages/tabula-library.js`)**:
+   - Inspects the cached page operator list for horizontal/vertical strokes and thin filled border rectangles.
    - Clusters intersecting coordinates into a grid and assigns text nodes into bounding cells.
    - In `scope === "file"` (multi-page), pages without ruling lines automatically fall back to Stream mode.
-2. **Stream Mode (`parseTabulaStream`)**:
+2. **Stream Mode (`parseTabulaStream` in `pages/tabula-library.js`)**:
    - Filters text items inside the active crop box (`getEffectiveCrop(pageNum)`).
-   - Optionally detects alternating row background bands (`detectPageRowBands` -> `pages/tabula-utils.js`) to keep wrapped multi-line rows together.
+   - Optionally detects alternating row background bands (`detectPageRowBands` in `pages/tabula-library.js`) to keep wrapped multi-line rows together.
    - Splits columns using either user-defined cut dividers (`getEffectiveCuts(pageNum)`) or auto-detected whitespace gutters (`minGutterWidth`), then optionally prunes empty rows/columns.
 3. **OCR Fallback (`runOcrEngine`)**:
    - Preprocesses the rendered `#pdfCanvas` (thresholding, upscale, optional 3x3 median denoise/invert) and runs Tesseract.js to synthesize word bounding boxes into `rawPageTextItems`.

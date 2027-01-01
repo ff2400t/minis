@@ -1,10 +1,10 @@
 /**
- * tabula-library.js — Reusable PDF table extraction engine
+ * tabula-library.js — Shared PDF table extraction engine
  *
- * This module extracts the core table-detection logic from
- * `tabula-table-extractor.js` into a standalone, dependency-light ES module.
- * It can be imported by any tool that needs to pull structured tables out of
- * PDFs without coupling to the interactive Tabula UI.
+ * This is the canonical Lattice/Stream extraction engine used by
+ * `tabula-table-extractor.js` and available as a standalone, dependency-light
+ * ES module for other tools that need structured tables from PDFs without the
+ * interactive Tabula UI.
  *
  * Two extraction modes:
  *   • 'lattice' — Uses PDF ruling lines (grid borders) to find table cells.
@@ -54,7 +54,7 @@ import {
   groupTextNodesWithRowBands,
   mergeContinuationRows,
 } from "./tabula-utils.js";
-import { matrixToCsv, matrixToTsv } from "/utils/table-utils.js";
+import { matrixToCsv, matrixToTsv } from "./utils/table-utils.js";
 
 // ---------------------------------------------------------------------------
 // Defaults
@@ -143,7 +143,7 @@ function preprocessMultiSpaceTextNodes(items) {
   return result;
 }
 
-function parseTabulaStream(items, yTolerance = 6, area = null, userDividers = null, rowBands = null, advanced = DEFAULT_ADVANCED) {
+export function parseTabulaStream(items, yTolerance = 6, area = null, userDividers = null, rowBands = null, advanced = DEFAULT_ADVANCED) {
   if (!items || items.length === 0) return { matrix: [], dividers: [], rowBands: [] };
 
   const processedItems = preprocessMultiSpaceTextNodes(items);
@@ -273,7 +273,7 @@ function parseTabulaStream(items, yTolerance = 6, area = null, userDividers = nu
   return { matrix: finalMatrix, dividers, colBounds, rowBands: rowBands || [] };
 }
 
-async function parseTabulaLattice(page, textItems, area = null, advanced = DEFAULT_ADVANCED) {
+export async function parseTabulaLattice(page, textItems, area = null, advanced = DEFAULT_ADVANCED, cachedOpList = null) {
   if (!window.pdfjsLib) throw new Error('PDF.js library not loaded.');
   const OPS = pdfjsLib.OPS;
 
@@ -282,7 +282,7 @@ async function parseTabulaLattice(page, textItems, area = null, advanced = DEFAU
   const minColW = Math.max(2, advanced.minColWidth ?? 14);
   const minRowH = Math.max(2, advanced.minRowHeight ?? 8);
 
-  const opList = await page.getOperatorList();
+  const opList = cachedOpList || await page.getOperatorList();
   const lines = [];
   let ctm = [1, 0, 0, 1, 0, 0];
   const ctmStack = [];
@@ -545,7 +545,7 @@ async function parseTabulaLattice(page, textItems, area = null, advanced = DEFAU
   return { matrix, lines: filteredLines, yClusters: mergedY, xClusters: mergedX, error: null };
 }
 
-function pruneEmptyColumns(matrix, enabled) {
+export function pruneEmptyColumns(matrix, enabled = true) {
   if (!enabled || !matrix || matrix.length === 0) return matrix;
   const numCols = matrix[0] ? matrix[0].length : 0;
   if (numCols <= 1) return matrix;
@@ -567,7 +567,7 @@ function pruneEmptyColumns(matrix, enabled) {
   return matrix;
 }
 
-function autoDetectTableArea(items) {
+export function autoDetectTableArea(items) {
   if (!items || items.length === 0) return null;
   const nodes = items
     .map((item) => ({
@@ -627,11 +627,11 @@ function autoDetectTableArea(items) {
  * @param {object} advanced - advanced tuning parameters
  * @returns {Promise<Array>}
  */
-async function detectPageRowBands(page, area = null, advanced = DEFAULT_ADVANCED) {
+export async function detectPageRowBands(page, area = null, advanced = DEFAULT_ADVANCED, cachedOpList = null) {
   if (advanced.detectRowBands === false) return [];
   if (!window.pdfjsLib) return [];
   try {
-    const opList = await page.getOperatorList();
+    const opList = cachedOpList || await page.getOperatorList();
     const filledRects = extractFilledRectsFromOpList(opList, pdfjsLib.OPS, {
       minBandHeight: Math.max(4, advanced.maxBorderThickness ?? 8),
       minBandWidth: 40,
