@@ -224,7 +224,7 @@ export function parseTabulaTemplateConfig(input) {
 
 const DEFAULT_DATE_ANCHOR_RX = /^\s*\d{1,2}[-/](?:\d{1,2}|[A-Za-z]{3})[-/]\d{2,4}\b/;
 const DEFAULT_TYPE_ANCHOR_RX = /^\s*(?:Dr\.?|Cr\.?)\s*$/i;
-const MONETARY_VALUE_RX = /^\s*[-+₹$€£]?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2,4})\s*(?:Dr\.?|Cr\.?)?\s*$|^\s*[₹$€£]\s*[\d,]+(?:\.\d{1,4})?\s*$/i;
+const MONETARY_VALUE_RX = /^\s*(?:\(|-)?\s*[₹$€£]?\s*(?:\d{1,2}(?:,\d{2})*,\d{3}|\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,4})?\s*[-)]?\s*(?:Dr\.?|Cr\.?)?\s*$/i;
 
 /**
  * Resolve the anchor column index and compiled RegExp for detecting logical transaction starts.

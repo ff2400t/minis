@@ -123,6 +123,21 @@ describe("tabula-utils: mergeContinuationRows", () => {
     ]);
   });
 
+  it("keeps rows carrying Indian-grouped or trailing-minus monetary values", () => {
+    const input = [
+      ["Date", "Particulars", "Debit", "Credit"],
+      ["01-Apr-2024", "Sales", "1,00,636.540", ""],
+      ["", "Receipt", "", "3,00,000.000"],
+      ["", "Carried Over", "31,94,149.719", "22,76,963.449"],
+      ["02-Apr-2024", "Purchase", "19,523,292.15-", ""],
+    ];
+    const out = mergeContinuationRows(input, { anchorPattern: "^\\d{1,2}-[A-Za-z]{3}-\\d{2,4}$" });
+    assert.equal(out.length, 5);
+    assert.deepEqual(out[2], ["", "Receipt", "", "3,00,000.000"]);
+    assert.deepEqual(out[3], ["", "Carried Over", "31,94,149.719", "22,76,963.449"]);
+    assert.deepEqual(out[4], ["02-Apr-2024", "Purchase", "19,523,292.15-", ""]);
+  });
+
   it("supports custom regex patterns and leaves non-matching tables untouched", () => {
     const txnTable = [
       ["ID", "Details", "Amt"],
