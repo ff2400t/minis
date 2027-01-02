@@ -2,9 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_VIEW_PREFERENCES,
+  buildCombinedExportSheets,
+  buildConsolidatedSummaryExportData,
   buildDetailedExportData,
   buildDetailedGroupData,
   buildMetadataDisplayData,
+  buildRawTextExportData,
   compileParserRegex,
   generateConsolidatedTables,
   groupDocumentsByType,
@@ -204,6 +207,119 @@ test("buildDetailedExportData adds type headings and separators for multiple typ
     ["Item"],
     ["Widget"],
   ]);
+});
+
+test("buildConsolidatedSummaryExportData emits one table without headings and separates multiples", () => {
+  const one = [
+    { title: "Bank", headers: ["Source File", "Account"], rows: [["a.pdf", "1"]] },
+  ];
+  assert.deepEqual(buildConsolidatedSummaryExportData(one), [
+    ["Source File", "Account"],
+    ["a.pdf", "1"],
+  ]);
+
+  const many = [
+    { title: "Bank", headers: ["Source File", "Account"], rows: [["a.pdf", "1"]] },
+    { title: "Invoice", headers: ["Source File", "Total"], rows: [["b.pdf", "50"]] },
+  ];
+  assert.deepEqual(buildConsolidatedSummaryExportData(many), [
+    ["Bank"],
+    ["Source File", "Account"],
+    ["a.pdf", "1"],
+    [],
+    ["Invoice"],
+    ["Source File", "Total"],
+    ["b.pdf", "50"],
+  ]);
+  assert.deepEqual(buildConsolidatedSummaryExportData([]), []);
+});
+
+test("buildRawTextExportData emits chunked rows per document", () => {
+  const docs = [
+    makeDoc({ fileName: "a.pdf", rawText: "0123456789" }),
+    makeDoc({
+      fileName: "b.pdf",
+      docType: "FAILED",
+      status: "error",
+      rawText: "",
+    }),
+  ];
+
+  assert.deepEqual(buildRawTextExportData(docs, { maxCellLength: 4 }), [
+    ["Source File", "Document Type", "Status", "Part", "Raw Text"],
+    ["a.pdf", "Bank Statement", "success", 1, "0123"],
+    ["a.pdf", "Bank Statement", "success", 2, "4567"],
+    ["a.pdf", "Bank Statement", "success", 3, "89"],
+    ["b.pdf", "FAILED", "error", 1, ""],
+  ]);
+});
+
+test("buildCombinedExportSheets includes only toggled sections", () => {
+  const docs = [
+    makeDoc({
+      fileName: "a.pdf",
+      rawText: "hello",
+      headers: ["Date", "Amount"],
+      rows: [["2024-01-02", "100"]],
+    }),
+  ];
+  const tables = [
+    {
+      title: "Bank Statement",
+      headers: ["Source File", "Account"],
+      rows: [["a.pdf", "1234"]],
+    },
+  ];
+
+  const all = buildCombinedExportSheets(docs, tables, {
+    inlineMetadata: true,
+    includeFileName: true,
+    maxRawTextCellLength: 3,
+  });
+  assert.deepEqual(
+    all.map((sheet) => sheet.name),
+    ["Detailed", "Consolidated Summary", "Raw Text"],
+  );
+  assert.deepEqual(all[0].rows, [
+    ["Source File", "Date", "Amount", "Account"],
+    ["a.pdf", "2024-01-02", "100", "1234"],
+  ]);
+  assert.deepEqual(all[1].rows, [
+    ["Source File", "Account"],
+    ["a.pdf", "1234"],
+  ]);
+  assert.deepEqual(all[2].rows, [
+    ["Source File", "Document Type", "Status", "Part", "Raw Text"],
+    ["a.pdf", "Bank Statement", "success", 1, "hel"],
+    ["a.pdf", "Bank Statement", "success", 2, "lo"],
+  ]);
+
+  const consolidatedOnly = buildCombinedExportSheets(docs, tables, {
+    includeDetailed: false,
+    includeConsolidated: true,
+    includeRawText: false,
+  });
+  assert.deepEqual(
+    consolidatedOnly.map((sheet) => sheet.name),
+    ["Consolidated Summary"],
+  );
+
+  // No consolidated tables -> summary sheet is omitted even when enabled.
+  const rawOnly = buildCombinedExportSheets(docs, [], {
+    includeDetailed: false,
+    includeConsolidated: true,
+    includeRawText: true,
+  });
+  assert.deepEqual(rawOnly.map((sheet) => sheet.name), ["Raw Text"]);
+
+  assert.deepEqual(
+    buildCombinedExportSheets(docs, tables, {
+      includeDetailed: false,
+      includeConsolidated: false,
+      includeRawText: false,
+    }),
+    [],
+  );
 });
 
 test("buildMetadataDisplayData flattens metadata with optional source file", () => {

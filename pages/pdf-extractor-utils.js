@@ -322,6 +322,118 @@ export function buildDetailedExportData(documents, inlineMetadata, options = {})
 }
 
 /**
+ * Build a single combined table for all consolidated metadata summaries.
+ * Multiple document types are separated by heading rows (matching the
+ * detailed export style).
+ * @param {ConsolidatedTable[]} consolidatedTables
+ * @returns {any[][]}
+ */
+export function buildConsolidatedSummaryExportData(consolidatedTables) {
+  const tables = Array.isArray(consolidatedTables) ? consolidatedTables : [];
+  if (tables.length === 0) return [];
+
+  const includeHeadings = tables.length > 1;
+  /** @type {any[][]} */
+  const output = [];
+  tables.forEach((table, index) => {
+    if (includeHeadings) {
+      if (index > 0) output.push([]);
+      output.push([table.title || ""]);
+    }
+    output.push([...(table.headers || [])]);
+    for (const row of table.rows || []) output.push(row);
+  });
+  return output;
+}
+
+/**
+ * Build a raw-text export table (one row per document). Very long raw text is
+ * split into numbered parts so cells stay within Excel's 32,767 char limit.
+ * @param {ExtractorDocument[]} documents
+ * @param {{ maxCellLength?: number }} [options]
+ * @returns {any[][]}
+ */
+export function buildRawTextExportData(documents, options = {}) {
+  const docs = Array.isArray(documents) ? documents : [];
+  const maxLen = Math.max(1, Math.floor(options.maxCellLength ?? 32000));
+  /** @type {any[][]} */
+  const rows = [["Source File", "Document Type", "Status", "Part", "Raw Text"]];
+
+  for (const doc of docs) {
+    const raw = typeof doc.rawText === "string" ? doc.rawText : "";
+    /** @type {string[]} */
+    const parts = [];
+    if (raw.length === 0) {
+      parts.push("");
+    } else {
+      for (let i = 0; i < raw.length; i += maxLen) {
+        parts.push(raw.slice(i, i + maxLen));
+      }
+    }
+    parts.forEach((part, index) => {
+      rows.push([
+        doc.fileName || "",
+        doc.docType || "",
+        doc.status || "",
+        index + 1,
+        part,
+      ]);
+    });
+  }
+  return rows;
+}
+
+/**
+ * Build workbook-ready sheets for the combined export. Each enabled section
+ * becomes a worksheet (`Detailed`, `Consolidated Summary`, `Raw Text`).
+ * @param {ExtractorDocument[]} documents
+ * @param {ConsolidatedTable[]} consolidatedTables
+ * @param {{
+ *   includeDetailed?: boolean,
+ *   includeConsolidated?: boolean,
+ *   includeRawText?: boolean,
+ *   inlineMetadata?: boolean,
+ *   includeFileName?: boolean,
+ *   maxRawTextCellLength?: number,
+ * }} [options]
+ * @returns {Array<{ name: string, rows: any[][] }>}
+ */
+export function buildCombinedExportSheets(documents, consolidatedTables, options = {}) {
+  const {
+    includeDetailed = true,
+    includeConsolidated = true,
+    includeRawText = true,
+    inlineMetadata = true,
+    includeFileName = true,
+    maxRawTextCellLength,
+  } = options;
+
+  const docs = Array.isArray(documents) ? documents : [];
+  const tables = Array.isArray(consolidatedTables) ? consolidatedTables : [];
+  /** @type {Array<{ name: string, rows: any[][] }>} */
+  const sheets = [];
+
+  if (includeDetailed && docs.length > 0) {
+    const rows = buildDetailedExportData(docs, inlineMetadata, { includeFileName });
+    if (rows.length > 0) sheets.push({ name: "Detailed", rows });
+  }
+
+  if (includeConsolidated && tables.length > 0) {
+    const rows = buildConsolidatedSummaryExportData(tables);
+    if (rows.length > 0) sheets.push({ name: "Consolidated Summary", rows });
+  }
+
+  if (includeRawText && docs.length > 0) {
+    sheets.push({
+      name: "Raw Text",
+      rows: buildRawTextExportData(docs, { maxCellLength: maxRawTextCellLength }),
+    });
+  }
+
+  return sheets;
+}
+
+/**
  * Build a flat metadata table for the non-inline detailed view.
  * @param {ExtractorDocument[]} documents
  * @param {boolean} includeFileName

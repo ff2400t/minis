@@ -1041,7 +1041,7 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
     currentPage = 1,
     yTolerance = 6,
     pruneEmptyCols = true,
-    detectRowBands = s.advanced.detectRowBands ?? true,
+    detectRowBands = true,
     getCropForPage,
     getCutsForPage,
     cachedPageItems = null,
@@ -1119,7 +1119,7 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
       lastLatticeResult = res;
       if (res.error || !res.matrix || res.matrix.length === 0) {
         // Lattice failed - try Stream mode as fallback
-        const rowBands = (s.advanced.detectRowBands ?? true) ? await detectPageRowBands(page, pageCrop, cachePageNum) : [];
+        const rowBands = detectRowBands ? await detectPageRowBands(page, pageCrop, cachePageNum) : [];
         lastStreamRowBands = rowBands;
         const streamRes = parseTabulaStream(items, yTolerance, pageCrop, userCuts, rowBands);
         pMatrix = streamRes.matrix || [];
@@ -1131,7 +1131,7 @@ async function extractTableFromPdfDoc(pdfDoc, opts) {
         pMatrix = res.matrix || [];
       }
     } else {
-      const rowBands = (ocrActive || !(s.advanced.detectRowBands ?? true)) ? [] : await detectPageRowBands(page, pageCrop, cachePageNum);
+      const rowBands = (ocrActive || !detectRowBands) ? [] : await detectPageRowBands(page, pageCrop, cachePageNum);
       lastStreamRowBands = rowBands;
       const res = parseTabulaStream(items, yTolerance, pageCrop, userCuts, rowBands);
       lastStreamDividers = res.dividers || [];

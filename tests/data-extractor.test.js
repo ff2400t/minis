@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert";
-import { loadBuiltInParsers } from "../pages/data-extractor.js";
+import {
+  fetchExtractorConfig,
+  loadBuiltInParsers,
+  parseExtractorConfigs,
+} from "../pages/data-extractor.js";
 
 /**
  * @param {any[]} configs
@@ -79,4 +83,26 @@ test("loadBuiltInParsers returns empty array for non-array JSON", async () => {
 test("loadBuiltInParsers returns empty array on fetch failure", async () => {
   const parsers = await loadBuiltInParsers("http://127.0.0.1:1/nonexistent.json");
   assert.equal(parsers.length, 0);
+});
+
+test("parseExtractorConfigs compiles valid entries and handles non-arrays", () => {
+  const parsers = parseExtractorConfigs([
+    { name: "Good", matches: ["x"] },
+    { name: "", matches: [] },
+  ]);
+  assert.equal(parsers.length, 1);
+  assert.equal(parsers[0].name, "Good");
+  assert.deepEqual(parseExtractorConfigs({}), []);
+  assert.deepEqual(parseExtractorConfigs(null), []);
+  assert.deepEqual(parseExtractorConfigs("nope"), []);
+});
+
+test("fetchExtractorConfig returns JSON and rejects on network failure", async () => {
+  const configs = [{ name: "A", matches: ["a"] }];
+  const url = "data:application/json," + encodeURIComponent(JSON.stringify(configs));
+  const loaded = await fetchExtractorConfig(url);
+  assert.deepEqual(loaded, configs);
+  await assert.rejects(() =>
+    fetchExtractorConfig("http://127.0.0.1:1/nonexistent.json")
+  );
 });

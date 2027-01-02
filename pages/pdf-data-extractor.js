@@ -13,10 +13,11 @@ import {
 import "/components/drop-zone.js";
 import "/components/simple-table.js";
 import "/components/status-message.js";
-import { loadBuiltInParsers } from "/data-extractor.js";
+import { fetchExtractorConfig, parseExtractorConfigs } from "/data-extractor.js";
 import {
   lwBadge,
   lwCard,
+  lwCheckboxRow,
   lwDialog,
   lwGroup,
   lwMenuButton,
@@ -27,13 +28,19 @@ import {
   lwSegmentedControl,
   lwToolbar,
 } from "/components/libadwaita-ui.js";
-import { copySplitButton, downloadSplitButton } from "/components/action-components.js";
+import {
+  copySplitButton,
+  downloadDataInFormat,
+  downloadSplitButton,
+  showToast,
+} from "/components/action-components.js";
 import {
   iconBraces,
   iconCheck,
   iconChevronDown,
   iconCopy,
   iconDownload,
+  iconFileSpreadsheet,
   iconFileText,
   iconLink,
   iconRotateCcw,
@@ -50,6 +57,7 @@ import {
   writeStorageJson,
 } from "/utils/browser-utils.js";
 import {
+  buildCombinedExportSheets,
   buildDetailedExportData,
   buildDetailedGroupData,
   buildMetadataDisplayData,
@@ -64,6 +72,8 @@ import {
 // --- CONSTANTS & GLOBALS ---
 const LOCAL_STORAGE_KEY = "dataExtractorCustomParsers";
 const VIEW_PREFS_STORAGE_KEY = "dataExtractorViewPreferences";
+const EXTRACTOR_CONFIG_URL = "https://api.npoint.io/531f2421ae7858eff311";
+const EXTRACTOR_CACHE_STORAGE_KEY = "dataExtractorBuiltInCache";
 
 /** @type {ParserState} */
 const initialParserState = {
@@ -212,6 +222,98 @@ function ensurePdfJs() {
   return pdfJsLoadPromise;
 }
 
+/** @type {Promise<any> | null} */
+let xlsxLoadPromise = null;
+
+/**
+ * Lazily load SheetJS (XLSX) when an Excel export is first needed.
+ * @returns {Promise<any>}
+ */
+function ensureXlsx() {
+  const win = /** @type {any} */ (window);
+  if (win.XLSX) return Promise.resolve(win.XLSX);
+  if (xlsxLoadPromise) return xlsxLoadPromise;
+
+  xlsxLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js";
+    script.async = true;
+    script.onload = () => {
+      if (!win.XLSX) {
+        xlsxLoadPromise = null;
+        reject(new Error("SheetJS failed to initialize."));
+        return;
+      }
+      resolve(win.XLSX);
+    };
+    script.onerror = () => {
+      xlsxLoadPromise = null;
+      reject(new Error("Failed to load SheetJS. Check your network connection."));
+    };
+    document.head.appendChild(script);
+  });
+  return xlsxLoadPromise;
+}
+
+/**
+ * @typedef {object} ParsersMeta
+ * @property {string|null} error
+ * @property {'network'|'cache'|'none'} source
+ * @property {string|null} lastUpdated
+ */
+
+/**
+ * @typedef {object} ExtractorConfigLoadResult
+ * @property {Parser[]} parsers
+ * @property {'network'|'cache'|'none'} source
+ * @property {string|null} lastUpdated
+ * @property {string|null} error
+ */
+
+/**
+ * Fetch built-in parser configs, caching the last successful JSON document
+ * in localStorage and falling back to it when the network request fails.
+ *
+ * @param {string} url
+ * @returns {Promise<ExtractorConfigLoadResult>}
+ */
+async function loadExtractorConfig(url) {
+  try {
+    const configs = await fetchExtractorConfig(url);
+    if (!Array.isArray(configs)) {
+      throw new Error("Extractor config must be a JSON array.");
+    }
+    const parsers = parseExtractorConfigs(configs);
+    const savedAt = new Date().toISOString();
+    writeStorageJson(EXTRACTOR_CACHE_STORAGE_KEY, { savedAt, configs });
+    return { parsers, source: "network", lastUpdated: savedAt, error: null };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const cached = readStorageJson(EXTRACTOR_CACHE_STORAGE_KEY, null);
+    if (
+      cached &&
+      typeof cached === "object" &&
+      Array.isArray(/** @type {any} */ (cached).configs)
+    ) {
+      const cachedAny = /** @type {any} */ (cached);
+      const parsers = parseExtractorConfigs(cachedAny.configs);
+      const savedAt = typeof cachedAny.savedAt === "string" ? cachedAny.savedAt : null;
+      return {
+        parsers,
+        source: "cache",
+        lastUpdated: savedAt,
+        error: `Could not fetch latest extractor config (${message}). Using cached copy.`,
+      };
+    }
+    return {
+      parsers: [],
+      source: "none",
+      lastUpdated: null,
+      error: `Failed to load extractor config: ${message}`,
+    };
+  }
+}
+
 class PasswordRequiredError extends Error {
   /**
    * @param {string | undefined} message
@@ -338,6 +440,24 @@ const renderDetailedTable = (
             ${hasRows
               ? html`<simple-table .data=${data}></simple-table>`
               : nothing}
+            ${!hasRows && !hasMetadata
+              ? html`
+                <div class="de-panel">
+                  ${group.docs.map((doc) => html`
+                    <div class="adw-row">
+                      <div class="adw-row-content">
+                        <div class="adw-row-title">${doc.fileName}</div>
+                        <div class="adw-row-subtitle ${doc.status === "failed" ? "de-danger-text" : ""}">
+                          ${doc.status === "failed" || doc.status === "skipped"
+                            ? doc.text || (doc.status === "skipped" ? "Skipped by user." : "Processing failed.")
+                            : "No data extracted."}
+                        </div>
+                      </div>
+                    </div>
+                  `)}
+                </div>
+              `
+              : nothing}
           </div>
         `;
       })}
@@ -353,6 +473,13 @@ const documentsInitial = [];
 /** @type {DocMetadata[]} */
 const consolidatedMetadataInitial = [];
 
+/** @typedef {object} CombinedExportState
+ * @property {boolean} isOpen
+ * @property {boolean} includeDetailed
+ * @property {boolean} includeConsolidated
+ * @property {boolean} includeRawText
+ */
+
 /** @typedef {object} AppState
  * @property {{message: string, type: string}} status
  * @property {Docs[]} documents
@@ -363,6 +490,7 @@ const consolidatedMetadataInitial = [];
  * @property {boolean} inlineMetadata
  * @property {boolean} excludeFileNameRow
  * @property {PasswordModalState} passwordModal
+ * @property {CombinedExportState} combinedExport
  * @property {string} savedPassword
  * @property {'home' | 'extractors' | 'texts'} activeTab
  * @property {'all' | 'matched' | 'unmatched'} textFilter
@@ -382,6 +510,12 @@ const initialAppState = {
   inlineMetadata: true,
   excludeFileNameRow: false,
   passwordModal: INITIAL_MODAL_STATE,
+  combinedExport: {
+    isOpen: false,
+    includeDetailed: true,
+    includeConsolidated: true,
+    includeRawText: true,
+  },
   savedPassword: "",
   activeTab: "home",
   textFilter: "all",
@@ -435,6 +569,24 @@ function appReducer(state, action) {
       return {
         ...state,
         passwordModal: { ...state.passwordModal, ...action.payload },
+      };
+    case "OPEN_COMBINED_EXPORT_MODAL":
+      return {
+        ...state,
+        combinedExport: { ...state.combinedExport, isOpen: true },
+      };
+    case "CLOSE_COMBINED_EXPORT_MODAL":
+      return {
+        ...state,
+        combinedExport: { ...state.combinedExport, isOpen: false },
+      };
+    case "SET_COMBINED_EXPORT_OPTION":
+      return {
+        ...state,
+        combinedExport: {
+          ...state.combinedExport,
+          [action.payload.key]: Boolean(action.payload.value),
+        },
       };
     case "SET_SAVED_PASSWORD":
       return { ...state, savedPassword: action.payload };
@@ -585,6 +737,7 @@ class FileProcessor {
       },
     });
 
+    const docCountBefore = this.tempDocuments.length;
     try {
       await this.processFileContent(file, this.savedPassword);
 
@@ -611,10 +764,34 @@ class FileProcessor {
 
       // Other Error
       console.error(`Error processing ${file.name}:`, e);
+      // processFileContent records unmatched documents itself; only add a
+      // failure entry when the error happened before a document was recorded.
+      if (this.tempDocuments.length === docCountBefore) {
+        this.recordFailure(file, e);
+      }
 
       this.currentIndex++;
       await this.processNextFile();
     }
+  }
+
+  /**
+   * Record a file that failed with a non-password error so it surfaces in results.
+   * @param {File} file
+   * @param {unknown} error
+   */
+  recordFailure(file, error) {
+    const message = error instanceof Error ? error.message : String(error);
+    this.tempDocuments.push({
+      fileName: file.name,
+      docType: "FAILED",
+      metadata: {},
+      headers: [],
+      rows: [],
+      text: `Error: ${message}`,
+      rawText: "",
+      status: "failed",
+    });
   }
 
   /**
@@ -644,6 +821,7 @@ class FileProcessor {
   }
 
   finalize() {
+    const failedCount = this.tempDocuments.filter((d) => d.status === "failed").length;
     let statusMsg = { message: "", type: "" };
     if (this.tempDocuments.length === 0 && this.tempMetadata.length === 0) {
       statusMsg = {
@@ -653,8 +831,10 @@ class FileProcessor {
     } else {
       statusMsg = {
         message:
-          `Successfully processed ${this.successCount} of ${this.fileList.length} files!`,
-        type: "success",
+          `Successfully processed ${this.successCount} of ${this.fileList.length} files!${
+            failedCount > 0 ? ` ${failedCount} file(s) failed to process.` : ""
+          }`,
+        type: failedCount > 0 ? "info" : "success",
       };
     }
 
@@ -698,6 +878,7 @@ class FileProcessor {
     });
 
     // 2. Attempt to re-process the file with the new password
+    const docCountBefore = this.tempDocuments.length;
     try {
       await this.processFileContent(fileToProcess, password);
 
@@ -728,8 +909,11 @@ class FileProcessor {
         return;
       }
 
-      // Other error: log and skip this file, continue the main loop
+      // Other error: record the failure, then continue the main loop
       console.error("Error after password retry:", e);
+      if (this.tempDocuments.length === docCountBefore) {
+        this.recordFailure(fileToProcess, e);
+      }
       this.currentIndex++;
       await this.processNextFile();
     }
@@ -783,29 +967,42 @@ function App() {
   // --- External Built-in Extractor Config (loaded asynchronously) ---
   const [builtInParsers, setBuiltInParsers] = useState([]);
   const [parsersLoading, setParsersLoading] = useState(true);
-  const [parsersError, setParsersError] = useState(null);
+  const [parsersMeta, setParsersMeta] = useState(
+    /** @type {ParsersMeta} */ ({ error: null, source: "none", lastUpdated: null }),
+  );
+  const [configReloadToken, setConfigReloadToken] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    loadBuiltInParsers("https://api.npoint.io/531f2421ae7858eff311")
-      .then((parsers) => {
-        if (!cancelled) {
-          setBuiltInParsers(parsers);
-          setParsersLoading(false);
-        }
+    setParsersLoading(true);
+    loadExtractorConfig(EXTRACTOR_CONFIG_URL)
+      .then((result) => {
+        if (cancelled) return;
+        setBuiltInParsers(result.parsers);
+        setParsersMeta({
+          error: result.error,
+          source: result.source,
+          lastUpdated: result.lastUpdated,
+        });
+        setParsersLoading(false);
       })
       .catch((err) => {
-        if (!cancelled) {
-          console.error("Failed to load built-in extractor config:", err);
-          setParsersError(err);
-          setParsersLoading(false);
-          setBuiltInParsers([]);
-        }
+        if (cancelled) return;
+        console.error("Failed to load built-in extractor config:", err);
+        setBuiltInParsers([]);
+        setParsersMeta({
+          error: `Failed to load extractor config: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+          source: "none",
+          lastUpdated: null,
+        });
+        setParsersLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [configReloadToken]);
 
   // --- App State (Replaces multiple useState calls) ---
   const [appState, dispatchApp] = useReducer(appReducer, initialAppState, appInit);
@@ -820,6 +1017,7 @@ function App() {
     inlineMetadata,
     excludeFileNameRow,
     passwordModal,
+    combinedExport,
     savedPassword,
     activeTab,
     textFilter,
@@ -827,6 +1025,12 @@ function App() {
     expandedTextFiles,
     extractorSearch,
   } = appState;
+
+  // Preload SheetJS once results exist so split-button Excel exports work.
+  useEffect(() => {
+    if (documents.length === 0) return;
+    ensureXlsx().catch(() => {});
+  }, [documents.length]);
 
   // Persist view preferences whenever they change.
   useEffect(() => {
@@ -950,6 +1154,18 @@ function App() {
       });
       return;
     }
+    if (selectedParser !== "one-shot" && allParsers.length === 0) {
+      dispatchApp({
+        type: "SET_STATUS",
+        payload: {
+          message: parsersMeta.error
+            ? `No extractors available: ${parsersMeta.error}`
+            : "No extractors available. Add a custom parser or retry loading the built-in config.",
+          type: "error",
+        },
+      });
+      return;
+    }
     dispatchApp({ type: "SET_IS_RESULT_VISIBLE", payload: true });
     fileProcessor.current.start(
       fileList,
@@ -959,7 +1175,52 @@ function App() {
       oneShotRegex,
       oneShotGlobal,
     );
-  }, [allParsers, selectedParser, savedPassword, oneShotRegex, oneShotGlobal, parsersLoading]);
+  }, [
+    allParsers,
+    selectedParser,
+    savedPassword,
+    oneShotRegex,
+    oneShotGlobal,
+    parsersLoading,
+    parsersMeta,
+  ]);
+
+  const handleCombinedExport = async () => {
+    const sheets = buildCombinedExportSheets(documents, consolidatedTables, {
+      includeDetailed: combinedExport.includeDetailed,
+      includeConsolidated: combinedExport.includeConsolidated,
+      includeRawText: combinedExport.includeRawText,
+      inlineMetadata,
+      includeFileName: !excludeFileNameRow,
+    });
+
+    if (sheets.length === 0) {
+      showToast("Nothing to export. Select a section with available data.", "error", 3200);
+      return;
+    }
+
+    try {
+      await ensureXlsx();
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Failed to load SheetJS.",
+        "error",
+        3600,
+      );
+      return;
+    }
+
+    const result = downloadDataInFormat(sheets, "xlsx", {
+      filename: "extracted-combined",
+    });
+    if (!result.ok) {
+      showToast(result.error || "Failed to export XLSX", "error", 3600);
+      return;
+    }
+
+    dispatchApp({ type: "CLOSE_COMBINED_EXPORT_MODAL" });
+    showToast(`Downloaded ${result.filename}`, "success", 2600);
+  };
 
   const handlePasswordSubmit = useCallback(async () => {
     const { fileToProcess, passwordInput, useForSubsequent } = passwordModal;
@@ -998,7 +1259,7 @@ function App() {
     let matchedCount = 0;
 
     for (const doc of documents) {
-      if (doc.status === "skipped") {
+      if (doc.status === "skipped" || doc.status === "failed") {
         nextDocs.push(doc);
         continue;
       }
@@ -1151,6 +1412,11 @@ function App() {
         </div>
 
         ${renderStatus(status)}
+        ${when(parsersMeta.error, () =>
+          renderConfigBanner(parsersMeta, parsersLoading, () =>
+            setConfigReloadToken(configReloadToken + 1),
+          )
+        )}
 
         ${when(activeTab === "home", () => html`
           ${renderControls(
@@ -1231,6 +1497,8 @@ function App() {
             exportCustomParsersJson,
             importCustomParsersJson,
             () => reparseLoadedDocuments(),
+            parsersMeta,
+            parsersLoading,
           )
         )}
 
@@ -1261,6 +1529,10 @@ function App() {
         isTemplatesModalVisible,
         () => renderTemplatesModal(dispatchParser, dispatchApp, templatesText),
       )}
+      ${when(
+        combinedExport.isOpen,
+        () => renderCombinedExportModal(combinedExport, dispatchApp, handleCombinedExport),
+      )}
     </app-layout>
   `;
 }
@@ -1280,6 +1552,51 @@ function renderStatus(status) {
   return html`
     <status-message .type="${status.type}" .message="${status.message}"></status-message>
   `;
+}
+
+/**
+ * Banner shown when the remote extractor config failed to load (with Retry).
+ * @param {ParsersMeta} parsersMeta
+ * @param {boolean} parsersLoading
+ * @param {() => void} onRetry
+ */
+function renderConfigBanner(parsersMeta, parsersLoading, onRetry) {
+  const type = parsersMeta.source === "cache" ? "info" : "error";
+  return html`
+    <div class="flex flex-wrap items-center gap-3">
+      <div class="flex-1 min-w-[240px]">
+        <status-message
+          .type="${type}"
+          .message="${parsersMeta.error || ""}"
+        ></status-message>
+      </div>
+      <button
+        class="btn btn-secondary btn-sm"
+        ?disabled=${parsersLoading}
+        @click=${onRetry}
+      >
+        ${iconRotateCcw(14)}<span>${parsersLoading ? "Loading..." : "Retry"}</span>
+      </button>
+    </div>
+  `;
+}
+
+/**
+ * Human-readable built-in config status ("Last updated: ...").
+ * @param {ParsersMeta} parsersMeta
+ * @param {boolean} parsersLoading
+ * @returns {string}
+ */
+function formatConfigStatus(parsersMeta, parsersLoading) {
+  if (parsersLoading) return "Loading extractor config...";
+  if (!parsersMeta.lastUpdated) return "Built-in config not loaded.";
+  const date = new Date(parsersMeta.lastUpdated);
+  const formatted = Number.isNaN(date.getTime())
+    ? parsersMeta.lastUpdated
+    : date.toLocaleString();
+  return parsersMeta.source === "cache"
+    ? `Last updated: ${formatted} (cached)`
+    : `Last updated: ${formatted}`;
 }
 
 /**
@@ -1471,6 +1788,13 @@ function renderResults(
               variant: "secondary",
               disabled: !hasRows,
             })}
+            <button
+              class="btn btn-secondary btn-sm"
+              ?disabled=${!documents || documents.length === 0}
+              @click=${() => dispatchApp({ type: "OPEN_COMBINED_EXPORT_MODAL" })}
+            >
+              ${iconFileSpreadsheet(14)}<span>Export Combined</span>
+            </button>
           `,
         }))}
       </div>
@@ -1532,6 +1856,8 @@ function countParserMatches(parser, documents) {
  * @param {() => void} exportCustomParsersJson
  * @param {(file: File) => void} importCustomParsersJson
  * @param {() => void} onRerun
+ * @param {ParsersMeta} parsersMeta
+ * @param {boolean} parsersLoading
  */
 function renderExtractorsTab(
   builtInParsers,
@@ -1548,6 +1874,8 @@ function renderExtractorsTab(
   exportCustomParsersJson,
   importCustomParsersJson,
   onRerun,
+  parsersMeta,
+  parsersLoading,
 ) {
   const q = (extractorSearch || "").trim().toLowerCase();
   const matchesSearch = (/** @type {Parser} */ p) =>
@@ -1707,8 +2035,11 @@ function renderExtractorsTab(
             `,
       ))}
 
-      ${lwGroup(`Built-in Extractors (${filteredBuiltIn.length})`, lwCard(
-        filteredBuiltIn.length === 0
+      ${lwGroup(`Built-in Extractors (${filteredBuiltIn.length})`, lwCard(html`
+        <div class="px-4 py-2 text-xs de-muted">
+          ${formatConfigStatus(parsersMeta, parsersLoading)}
+        </div>
+        ${filteredBuiltIn.length === 0
           ? html`
               <div class="de-empty">
                 No built-in extractors match your filter.
@@ -1760,8 +2091,8 @@ function renderExtractorsTab(
                   </div>
                 `;
               })}
-            `,
-      ))}
+            `}
+      `))}
     </div>
   `;
 }
@@ -1860,11 +2191,14 @@ function renderExtractedTextsTab(
               ${filteredDocs.map(({ doc, key }) => {
                 const isExpanded = !!expandedTextFiles[key];
                 const isMatched = doc.status === "success";
+                const isFailed = doc.status === "failed";
                 const statusLabel = isMatched
                   ? "Matched"
                   : doc.status === "skipped"
                     ? "Skipped"
-                    : "Unmatched";
+                    : isFailed
+                      ? "Failed"
+                      : "Unmatched";
                 return html`
                   <div class="de-parser-row">
                     <div
@@ -1874,12 +2208,14 @@ function renderExtractedTextsTab(
                     >
                       <div class="adw-row-content">
                         <div class="adw-row-title">${doc.fileName}</div>
-                        <div class="adw-row-subtitle">
+                        <div class="adw-row-subtitle ${isFailed ? "de-danger-text" : ""}">
                           ${isMatched
                             ? `Matched: ${doc.docType}`
                             : doc.status === "skipped"
                               ? "Skipped (password)"
-                              : "Unmatched — no extractor matched"}
+                              : isFailed
+                                ? doc.text || "Processing failed"
+                                : "Unmatched — no extractor matched"}
                         </div>
                       </div>
                       <div class="flex items-center gap-1.5 flex-wrap justify-end">
@@ -1920,13 +2256,21 @@ function renderExtractedTextsTab(
 
                     ${when(isExpanded, () => html`
                       <div class="p-3 de-panel">
-                        <textarea
-                          readonly
-                          rows="3"
-                          class="de-textarea"
-                          style="white-space: pre-wrap; min-height: 4.5rem;"
-                          .value=${doc.rawText || ""}
-                        ></textarea>
+                        ${isFailed
+                          ? html`
+                            <p class="text-xs de-danger-text">
+                              ${doc.text || "Processing failed."}
+                            </p>
+                          `
+                          : html`
+                            <textarea
+                              readonly
+                              rows="3"
+                              class="de-textarea"
+                              style="white-space: pre-wrap; min-height: 4.5rem;"
+                              .value=${doc.rawText || ""}
+                            ></textarea>
+                          `}
                       </div>
                     `)}
                   </div>
@@ -2141,6 +2485,65 @@ function renderTemplatesModal(dispatchParser, dispatchApp, templatesText) {
     [
       { label: "Cancel", onClick: () => {}, variant: "secondary" },
       { label: "Save All Changes", onClick: saveTemplates, variant: "primary", closeOnClick: false },
+    ],
+    closeModal,
+  );
+}
+
+/**
+ * @param {CombinedExportState} combinedExport
+ * @param {{ (action: { type: string; payload?: any; }): void; }} dispatchApp
+ * @param {() => void} onExport
+ */
+function renderCombinedExportModal(combinedExport, dispatchApp, onExport) {
+  const closeModal = () => {
+    dispatchApp({ type: "CLOSE_COMBINED_EXPORT_MODAL" });
+  };
+
+  const toggle =
+    (/** @type {'includeDetailed'|'includeConsolidated'|'includeRawText'} */ key) =>
+    (/** @type {Event} */ e) => {
+      const target = /** @type {HTMLInputElement} */ (e.target);
+      dispatchApp({
+        type: "SET_COMBINED_EXPORT_OPTION",
+        payload: { key, value: target.checked },
+      });
+    };
+
+  const content = html`
+    <p class="text-sm de-muted mb-4">
+      Choose which sections to include in the combined Excel workbook (.xlsx).
+      Each selected section becomes its own worksheet; numeric values are exported as numbers.
+    </p>
+    ${lwCard(html`
+      ${lwCheckboxRow(
+        "Detailed Data",
+        combinedExport.includeDetailed,
+        toggle("includeDetailed"),
+        "Extracted rows and metadata",
+      )}
+      ${lwCheckboxRow(
+        "Consolidated Summary",
+        combinedExport.includeConsolidated,
+        toggle("includeConsolidated"),
+        "Metadata grouped by document type",
+      )}
+      ${lwCheckboxRow(
+        "Raw Text",
+        combinedExport.includeRawText,
+        toggle("includeRawText"),
+        "Extracted text for each file",
+      )}
+    `)}
+  `;
+
+  return lwDialog(
+    true,
+    "Combined Export",
+    content,
+    [
+      { label: "Cancel", onClick: () => {}, variant: "secondary" },
+      { label: "Export XLSX", onClick: onExport, variant: "primary", closeOnClick: false },
     ],
     closeModal,
   );

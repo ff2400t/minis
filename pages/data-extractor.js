@@ -344,6 +344,48 @@ function resolveParserConfig(raw) {
 }
 
 /**
+ * Fetch a raw external extractor config JSON document.
+ * Throws on network, HTTP, or JSON parsing errors so callers can fall back
+ * to a cached copy.
+ *
+ * @param {string} url - External JSON URL.
+ * @returns {Promise<any>}
+ */
+export async function fetchExtractorConfig(url) {
+  const response = await fetch(url);
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  return response.json();
+}
+
+/**
+ * Compile an array of external parser config objects into runtime parsers.
+ * Invalid entries are skipped with a warning; non-array input yields [].
+ *
+ * @param {any} configs
+ * @returns {Parser[]}
+ */
+export function parseExtractorConfigs(configs) {
+  if (!Array.isArray(configs)) return [];
+
+  /** @type {Parser[]} */
+  const parsers = [];
+  for (let i = 0; i < configs.length; i++) {
+    try {
+      parsers.push(resolveParserConfig(configs[i]));
+    } catch (e) {
+      console.warn(
+        `Skipping invalid extractor config entry #${i}: ${
+          e instanceof Error ? e.message : String(e)
+        }`,
+      );
+    }
+  }
+  return parsers;
+}
+
+/**
  * Load built-in parsers from an external JSON source.
  *
  * Each config entry may reference an extractor function by name via
@@ -359,11 +401,7 @@ function resolveParserConfig(raw) {
 export async function loadBuiltInParsers(url) {
   let configs;
   try {
-    const response = await fetch(url);
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}`);
-    }
-    configs = await response.json();
+    configs = await fetchExtractorConfig(url);
   } catch (e) {
     console.warn(
       "Failed to load external extractor config; no built-in parsers available:",
@@ -371,26 +409,7 @@ export async function loadBuiltInParsers(url) {
     );
     configs = [];
   }
-
-  if (!Array.isArray(configs)) {
-    configs = [];
-  }
-
-  /** @type {Parser[]} */
-  const parsers = [];
-  for (let i = 0; i < configs.length; i++) {
-    try {
-      parsers.push(resolveParserConfig(configs[i]));
-    } catch (e) {
-      console.warn(
-        `Skipping invalid extractor config entry #${i}: ${
-          e instanceof Error ? e.message : String(e)
-        }`,
-      );
-    }
-  }
-
-  return parsers;
+  return parseExtractorConfigs(configs);
 }
 
 // --- Core Parser Function ---
