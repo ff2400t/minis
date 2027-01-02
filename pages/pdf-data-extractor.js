@@ -787,7 +787,7 @@ function App() {
 
   useEffect(() => {
     let cancelled = false;
-    loadBuiltInParsers("/extractors-config.json")
+    loadBuiltInParsers("https://api.npoint.io/531f2421ae7858eff311")
       .then((parsers) => {
         if (!cancelled) {
           setBuiltInParsers(parsers);
